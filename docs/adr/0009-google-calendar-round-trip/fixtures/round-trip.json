@@ -1,0 +1,259 @@
+{
+  "description": "Synthetic recorded Google Calendar v3 exchanges for one CC meeting instance (ser_ceo_weekly / mtg_m0042). All IDs, tokens and hashes are synthetic.",
+  "workspaceHash": "7cd42269206841aafa7805d099ab6768d268c015748a421722de90a916a04b68",
+  "exchanges": [
+    {
+      "name": "lookup-before-create",
+      "request": {
+        "method": "GET",
+        "path": "/calendar/v3/calendars/primary/events",
+        "query": {
+          "privateExtendedProperty": ["cc_instance=mtg_m0042"],
+          "showDeleted": ["false"],
+          "maxResults": ["250"]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "kind": "calendar#events",
+          "items": [],
+          "nextSyncToken": "synthetic-sync-0042a0"
+        }
+      }
+    },
+    {
+      "name": "create",
+      "request": {
+        "method": "POST",
+        "path": "/calendar/v3/calendars/primary/events",
+        "query": { "sendUpdates": ["none"] },
+        "body": {
+          "summary": "[CC] Weekly CEO review",
+          "description": "Agenda: Scorecard (10m) | Review (20m) | Decisions (20m) | Priorities (10m)\ncommandcenter://meeting/mtg_m0042",
+          "start": { "dateTime": "2026-12-18T15:00:00+05:30", "timeZone": "Asia/Kolkata" },
+          "end": { "dateTime": "2026-12-18T16:00:00+05:30", "timeZone": "Asia/Kolkata" },
+          "transparency": "opaque",
+          "reminders": { "useDefault": false, "overrides": [{ "method": "popup", "minutes": 15 }] },
+          "extendedProperties": {
+            "private": {
+              "cc_ws": "7cd42269206841aafa7805d099ab6768d268c015748a421722de90a916a04b68",
+              "cc_series": "ser_ceo_weekly",
+              "cc_instance": "mtg_m0042",
+              "cc_rev": "1"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "kind": "calendar#event",
+          "id": "synthetic-evt-0042",
+          "etag": "\"synthetic-etag-1\"",
+          "status": "confirmed",
+          "created": "2026-12-14T04:00:00.000Z",
+          "updated": "2026-12-14T04:00:00.000Z",
+          "summary": "[CC] Weekly CEO review",
+          "description": "Agenda: Scorecard (10m) | Review (20m) | Decisions (20m) | Priorities (10m)\ncommandcenter://meeting/mtg_m0042",
+          "start": { "dateTime": "2026-12-18T15:00:00+05:30", "timeZone": "Asia/Kolkata" },
+          "end": { "dateTime": "2026-12-18T16:00:00+05:30", "timeZone": "Asia/Kolkata" },
+          "transparency": "opaque",
+          "reminders": { "useDefault": false, "overrides": [{ "method": "popup", "minutes": 15 }] },
+          "extendedProperties": {
+            "private": {
+              "cc_ws": "7cd42269206841aafa7805d099ab6768d268c015748a421722de90a916a04b68",
+              "cc_series": "ser_ceo_weekly",
+              "cc_instance": "mtg_m0042",
+              "cc_rev": "1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "list-owned-events",
+      "request": {
+        "method": "GET",
+        "path": "/calendar/v3/calendars/primary/events",
+        "query": {
+          "privateExtendedProperty": [
+            "cc_ws=7cd42269206841aafa7805d099ab6768d268c015748a421722de90a916a04b68"
+          ],
+          "timeMin": ["2026-12-01T00:00:00Z"],
+          "timeMax": ["2027-01-01T00:00:00Z"],
+          "showDeleted": ["false"],
+          "maxResults": ["250"]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "kind": "calendar#events",
+          "items": [
+            {
+              "kind": "calendar#event",
+              "id": "synthetic-evt-0042",
+              "etag": "\"synthetic-etag-1\"",
+              "status": "confirmed",
+              "updated": "2026-12-14T04:00:00.000Z",
+              "summary": "[CC] Weekly CEO review",
+              "start": { "dateTime": "2026-12-18T15:00:00+05:30", "timeZone": "Asia/Kolkata" },
+              "end": { "dateTime": "2026-12-18T16:00:00+05:30", "timeZone": "Asia/Kolkata" },
+              "extendedProperties": {
+                "private": {
+                  "cc_ws": "7cd42269206841aafa7805d099ab6768d268c015748a421722de90a916a04b68",
+                  "cc_series": "ser_ceo_weekly",
+                  "cc_instance": "mtg_m0042",
+                  "cc_rev": "1"
+                }
+              }
+            }
+          ],
+          "nextSyncToken": "synthetic-sync-0042a"
+        }
+      }
+    },
+    {
+      "name": "lookup-before-stale-update",
+      "request": {
+        "method": "GET",
+        "path": "/calendar/v3/calendars/primary/events",
+        "query": {
+          "privateExtendedProperty": ["cc_instance=mtg_m0042"],
+          "showDeleted": ["false"],
+          "maxResults": ["250"]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "kind": "calendar#events",
+          "items": [
+            {
+              "kind": "calendar#event",
+              "id": "synthetic-evt-0042",
+              "etag": "\"synthetic-etag-2\"",
+              "status": "confirmed",
+              "updated": "2026-12-14T04:05:00.000Z",
+              "summary": "[CC] Weekly CEO review",
+              "start": { "dateTime": "2026-12-18T16:30:00+05:30", "timeZone": "Asia/Kolkata" },
+              "end": { "dateTime": "2026-12-18T17:30:00+05:30", "timeZone": "Asia/Kolkata" },
+              "extendedProperties": {
+                "private": {
+                  "cc_ws": "7cd42269206841aafa7805d099ab6768d268c015748a421722de90a916a04b68",
+                  "cc_series": "ser_ceo_weekly",
+                  "cc_instance": "mtg_m0042",
+                  "cc_rev": "1"
+                }
+              }
+            }
+          ],
+          "nextSyncToken": "synthetic-sync-0042b"
+        }
+      }
+    },
+    {
+      "name": "user-move-then-cc-overwrite-rejected",
+      "request": {
+        "method": "PUT",
+        "path": "/calendar/v3/calendars/primary/events/synthetic-evt-0042",
+        "query": { "sendUpdates": ["none"] },
+        "headers": { "if-match": "\"synthetic-etag-2\"" },
+        "body": {
+          "summary": "[CC] Weekly CEO review",
+          "description": "Agenda: Scorecard (10m) | Review (20m) | Decisions (20m) | Priorities (10m)\ncommandcenter://meeting/mtg_m0042",
+          "start": { "dateTime": "2026-12-18T15:00:00+05:30", "timeZone": "Asia/Kolkata" },
+          "end": { "dateTime": "2026-12-18T16:00:00+05:30", "timeZone": "Asia/Kolkata" },
+          "transparency": "opaque",
+          "reminders": { "useDefault": false, "overrides": [{ "method": "popup", "minutes": 15 }] },
+          "extendedProperties": {
+            "private": {
+              "cc_ws": "7cd42269206841aafa7805d099ab6768d268c015748a421722de90a916a04b68",
+              "cc_series": "ser_ceo_weekly",
+              "cc_instance": "mtg_m0042",
+              "cc_rev": "2"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 412,
+        "body": {
+          "error": {
+            "code": 412,
+            "message": "Precondition Failed",
+            "errors": [{ "reason": "conditionNotMet", "message": "If-Match etag does not match" }]
+          }
+        }
+      }
+    },
+    {
+      "name": "lookup-before-delete",
+      "request": {
+        "method": "GET",
+        "path": "/calendar/v3/calendars/primary/events",
+        "query": {
+          "privateExtendedProperty": ["cc_instance=mtg_m0042"],
+          "showDeleted": ["false"],
+          "maxResults": ["250"]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "kind": "calendar#events",
+          "items": [
+            {
+              "kind": "calendar#event",
+              "id": "synthetic-evt-0042",
+              "etag": "\"synthetic-etag-2\"",
+              "status": "confirmed",
+              "updated": "2026-12-14T04:05:00.000Z",
+              "summary": "[CC] Weekly CEO review",
+              "start": { "dateTime": "2026-12-18T15:00:00+05:30", "timeZone": "Asia/Kolkata" },
+              "end": { "dateTime": "2026-12-18T16:00:00+05:30", "timeZone": "Asia/Kolkata" },
+              "extendedProperties": {
+                "private": {
+                  "cc_ws": "7cd42269206841aafa7805d099ab6768d268c015748a421722de90a916a04b68",
+                  "cc_series": "ser_ceo_weekly",
+                  "cc_instance": "mtg_m0042",
+                  "cc_rev": "2"
+                }
+              }
+            }
+          ],
+          "nextSyncToken": "synthetic-sync-0042b"
+        }
+      }
+    },
+    {
+      "name": "delete",
+      "request": {
+        "method": "DELETE",
+        "path": "/calendar/v3/calendars/primary/events/synthetic-evt-0042",
+        "query": { "sendUpdates": ["none"] },
+        "headers": { "if-match": "\"synthetic-etag-2\"" }
+      },
+      "response": { "status": 204 }
+    },
+    {
+      "name": "incremental-sync-reports-stripped-tombstone",
+      "request": {
+        "method": "GET",
+        "path": "/calendar/v3/calendars/primary/events",
+        "query": { "syncToken": ["synthetic-sync-0042b"], "maxResults": ["250"] }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "kind": "calendar#events",
+          "items": [
+            { "kind": "calendar#event", "id": "synthetic-evt-0042", "status": "cancelled" }
+          ],
+          "nextSyncToken": "synthetic-sync-0042c"
+        }
+      }
+    }
+  ]
+}
