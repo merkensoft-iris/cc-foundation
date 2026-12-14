@@ -1,0 +1,133 @@
+{
+  "harness": "node",
+  "results": [
+    {
+      "name": "no-flags",
+      "result": {
+        "nodeVersion": "v22.18.0",
+        "electronVersion": null,
+        "execArgv": [],
+        "permissionApi": "undefined",
+        "permissionHas": {
+          "fs.read-allowed": "unavailable",
+          "fs.read-outside": "unavailable",
+          "fs.write-allowed": "unavailable",
+          "fs.write-outside": "unavailable",
+          "child": "unavailable",
+          "worker": "unavailable"
+        },
+        "fs": {
+          "readAllowed": "ok",
+          "readOutside": "ok",
+          "writeAllowed": "ok",
+          "writeOutside": "ok"
+        },
+        "childProcess": "ok",
+        "worker": "ok",
+        "network": {
+          "loopbackFetch": "ok"
+        }
+      },
+      "exitCode": 0,
+      "stderr": null,
+      "flagsEffective": []
+    },
+    {
+      "name": "permission-only",
+      "result": null,
+      "exitCode": 1,
+      "stderr": "node:fs:561\n  return binding.open(\n                 ^\n\nError: Access to this API has been restricted. Use --allow-fs-read to manage permissions.\n    at Object.openSync (node:fs:561:18)\n    at readFileSync (node:fs:445:35)\n    at getSourceSync (node:internal/modules/esm/load:41:14)\n    at defaultLoad (node:internal/modules/esm/load:89:34)\n    at ModuleLoader.load (node:internal/modules/esm/loader:803:12)\n    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:582:43)\n    at #createModuleJob (node:internal/modules/esm/loader:606:36)\n    at #getJobFromResolveResult (node:internal/modules/esm/loader:340:34)\n    at ModuleLoader.getModuleJobForImport (node:internal/modules/esm/loader:308:41) {\n  code: 'ERR_ACCESS_DENIED',\n  permission: 'FileSystemRead',\n  resource: '/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/docs/adr/0009-connector-run-isolation/probe/cases.mjs'\n}\n\nNode.js v22.18.0",
+      "flagsEffective": ["--permission"]
+    },
+    {
+      "name": "permission-scoped-fs",
+      "result": {
+        "nodeVersion": "v22.18.0",
+        "electronVersion": null,
+        "execArgv": [
+          "--permission",
+          "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+          "--allow-fs-read=/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/docs/adr/0009-connector-run-isolation/probe",
+          "--allow-fs-read=/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/",
+          "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed"
+        ],
+        "permissionApi": "present",
+        "permissionHas": {
+          "fs.read-allowed": true,
+          "fs.read-outside": false,
+          "fs.write-allowed": true,
+          "fs.write-outside": false,
+          "child": false,
+          "worker": false
+        },
+        "fs": {
+          "readAllowed": "ok",
+          "readOutside": "denied",
+          "writeAllowed": "ok",
+          "writeOutside": "denied"
+        },
+        "childProcess": "denied",
+        "worker": "denied",
+        "network": {
+          "loopbackFetch": "ok"
+        }
+      },
+      "exitCode": 0,
+      "stderr": null,
+      "flagsEffective": [
+        "--permission",
+        "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-fs-read=/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/docs/adr/0009-connector-run-isolation/probe",
+        "--allow-fs-read=/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/",
+        "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed"
+      ]
+    },
+    {
+      "name": "permission-scoped-fs-child-worker",
+      "result": {
+        "nodeVersion": "v22.18.0",
+        "electronVersion": null,
+        "execArgv": [
+          "--permission",
+          "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+          "--allow-fs-read=/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/docs/adr/0009-connector-run-isolation/probe",
+          "--allow-fs-read=/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/",
+          "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+          "--allow-child-process",
+          "--allow-worker"
+        ],
+        "permissionApi": "present",
+        "permissionHas": {
+          "fs.read-allowed": true,
+          "fs.read-outside": false,
+          "fs.write-allowed": true,
+          "fs.write-outside": false,
+          "child": true,
+          "worker": true
+        },
+        "fs": {
+          "readAllowed": "ok",
+          "readOutside": "denied",
+          "writeAllowed": "ok",
+          "writeOutside": "denied"
+        },
+        "childProcess": "ok",
+        "worker": "ok",
+        "network": {
+          "loopbackFetch": "ok"
+        }
+      },
+      "exitCode": 0,
+      "stderr": "(node:85170) SecurityWarning: The flag --allow-child-process must be used with extreme caution. It could invalidate the permission model.\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:85170) SecurityWarning: The flag --allow-worker must be used with extreme caution. It could invalidate the permission model.\n(node:85170) SecurityWarning: The flag --allow-child-process must be used with extreme caution. It could invalidate the permission model.\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:85170) SecurityWarning: The flag --allow-worker must be used with extreme caution. It could invalidate the permission model.",
+      "flagsEffective": [
+        "--permission",
+        "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-fs-read=/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/docs/adr/0009-connector-run-isolation/probe",
+        "--allow-fs-read=/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/",
+        "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-child-process",
+        "--allow-worker"
+      ]
+    }
+  ]
+}

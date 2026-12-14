@@ -344,7 +344,7 @@ sequenceDiagram
   participant K as Caller (step runner, CLI, MCP, AI tool call)
   participant P as Core: Policy Engine
   participant H as Connector Host
-  participant X as Connector run (utilityProcess)
+  participant X as Connector run (bundled Node, --permission)
   participant S as Service
   K->>P: invoke(binding, action, input)
   P->>P: validate input against inputSchema; evaluate (04 §7.2)
@@ -365,7 +365,7 @@ sequenceDiagram
 
 ### 10.2 Rules
 
-1. One run is one process (spike S2 decides the restriction flags). Every run has a timeout of `limits.timeoutSeconds` and a memory cap.
+1. One run is one bundled Node child process, started with `--permission` and its fs access scoped to the connector package and a per-run temporary directory; child processes and workers are denied ([ADR 0009](../adr/0009-connector-run-isolation.md) — spike S2 found an Electron `utilityProcess` cannot apply the flags). Every run has a timeout of `limits.timeoutSeconds` and a memory cap.
 2. Concurrency: one run at a time per binding by default, and at most 4 runs at once overall. Browser sessions are always serial (G6).
 3. Idempotency: writes carry `ctx.run.idempotencyKey` (from `idempotencyKey`). The host keeps a 30-day table of completed (binding, action, key) entries and returns the stored output for a repeat, with status `no-op`.
 4. Retries apply only to `idempotent` actions: 3 attempts with backoff of 1, 5 and 25 minutes, and only for network errors, 429 and 5xx.
