@@ -1,0 +1,67 @@
+{
+  "harness": "electron-as-node",
+  "results": [
+    {
+      "name": "no-flags",
+      "result": {
+        "nodeVersion": "v24.22.2",
+        "electronVersion": "45.2.3",
+        "execArgv": [],
+        "permissionApi": "undefined",
+        "permissionHas": {
+          "fs.read-allowed": "unavailable",
+          "fs.read-outside": "unavailable",
+          "fs.write-allowed": "unavailable",
+          "fs.write-outside": "unavailable",
+          "child": "unavailable",
+          "worker": "unavailable"
+        },
+        "fs": {
+          "readAllowed": "ok",
+          "readOutside": "ok",
+          "writeAllowed": "ok",
+          "writeOutside": "ok"
+        },
+        "childProcess": "ok",
+        "worker": "ok",
+        "network": {
+          "loopbackFetch": "ok"
+        }
+      },
+      "exitCode": 0,
+      "stderr": null,
+      "flagsEffective": []
+    },
+    {
+      "name": "permission-only",
+      "result": null,
+      "exitCode": 9,
+      "stderr": "/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/node_modules/.pnpm/electron@45.2.3_supports-color@7.2.0/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron: bad option: --experimental-permission",
+      "flagsEffective": ["--permission"]
+    },
+    {
+      "name": "permission-scoped-fs",
+      "result": null,
+      "exitCode": 9,
+      "stderr": "/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/node_modules/.pnpm/electron@45.2.3_supports-color@7.2.0/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron: bad option: --experimental-permission",
+      "flagsEffective": [
+        "--permission",
+        "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed"
+      ]
+    },
+    {
+      "name": "permission-scoped-fs-child-worker",
+      "result": null,
+      "exitCode": 9,
+      "stderr": "/Users/amana/.treehouse/cc-foundation-2aab0a/1/cc-foundation/node_modules/.pnpm/electron@45.2.3_supports-color@7.2.0/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron: bad option: --experimental-permission",
+      "flagsEffective": [
+        "--permission",
+        "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-child-process",
+        "--allow-worker"
+      ]
+    }
+  ]
+}

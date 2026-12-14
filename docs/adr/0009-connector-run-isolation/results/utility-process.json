@@ -1,0 +1,154 @@
+{
+  "harness": "electron-utilityprocess",
+  "electronVersion": "45.2.3",
+  "results": [
+    {
+      "name": "no-flags",
+      "result": {
+        "nodeVersion": "v24.22.2",
+        "electronVersion": "45.2.3",
+        "execArgv": [],
+        "permissionApi": "undefined",
+        "permissionHas": {
+          "fs.read-allowed": "unavailable",
+          "fs.read-outside": "unavailable",
+          "fs.write-allowed": "unavailable",
+          "fs.write-outside": "unavailable",
+          "child": "unavailable",
+          "worker": "unavailable"
+        },
+        "fs": {
+          "readAllowed": "ok",
+          "readOutside": "ok",
+          "writeAllowed": "ok",
+          "writeOutside": "ok"
+        },
+        "childProcess": "ok",
+        "worker": "ok",
+        "network": {
+          "loopbackFetch": "ok"
+        }
+      },
+      "error": "timed out after 15s",
+      "exitCode": null,
+      "stderr": "",
+      "execArgvForwarded": []
+    },
+    {
+      "name": "permission-only",
+      "result": {
+        "nodeVersion": "v24.22.2",
+        "electronVersion": "45.2.3",
+        "execArgv": ["--permission"],
+        "permissionApi": "undefined",
+        "permissionHas": {
+          "fs.read-allowed": "unavailable",
+          "fs.read-outside": "unavailable",
+          "fs.write-allowed": "unavailable",
+          "fs.write-outside": "unavailable",
+          "child": "unavailable",
+          "worker": "unavailable"
+        },
+        "fs": {
+          "readAllowed": "ok",
+          "readOutside": "ok",
+          "writeAllowed": "ok",
+          "writeOutside": "ok"
+        },
+        "childProcess": "ok",
+        "worker": "ok",
+        "network": {
+          "loopbackFetch": "ok"
+        }
+      },
+      "error": "timed out after 15s",
+      "exitCode": null,
+      "stderr": "",
+      "execArgvForwarded": ["--permission"]
+    },
+    {
+      "name": "permission-scoped-fs",
+      "result": {
+        "nodeVersion": "v24.22.2",
+        "electronVersion": "45.2.3",
+        "execArgv": [
+          "--permission",
+          "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+          "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed"
+        ],
+        "permissionApi": "undefined",
+        "permissionHas": {
+          "fs.read-allowed": "unavailable",
+          "fs.read-outside": "unavailable",
+          "fs.write-allowed": "unavailable",
+          "fs.write-outside": "unavailable",
+          "child": "unavailable",
+          "worker": "unavailable"
+        },
+        "fs": {
+          "readAllowed": "ok",
+          "readOutside": "ok",
+          "writeAllowed": "ok",
+          "writeOutside": "ok"
+        },
+        "childProcess": "ok",
+        "worker": "ok",
+        "network": {
+          "loopbackFetch": "ok"
+        }
+      },
+      "error": "timed out after 15s",
+      "exitCode": null,
+      "stderr": "",
+      "execArgvForwarded": [
+        "--permission",
+        "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed"
+      ]
+    },
+    {
+      "name": "permission-scoped-fs-child-worker",
+      "result": {
+        "nodeVersion": "v24.22.2",
+        "electronVersion": "45.2.3",
+        "execArgv": [
+          "--permission",
+          "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+          "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+          "--allow-child-process",
+          "--allow-worker"
+        ],
+        "permissionApi": "undefined",
+        "permissionHas": {
+          "fs.read-allowed": "unavailable",
+          "fs.read-outside": "unavailable",
+          "fs.write-allowed": "unavailable",
+          "fs.write-outside": "unavailable",
+          "child": "unavailable",
+          "worker": "unavailable"
+        },
+        "fs": {
+          "readAllowed": "ok",
+          "readOutside": "ok",
+          "writeAllowed": "ok",
+          "writeOutside": "ok"
+        },
+        "childProcess": "ok",
+        "worker": "ok",
+        "network": {
+          "loopbackFetch": "ok"
+        }
+      },
+      "error": "timed out after 15s",
+      "exitCode": null,
+      "stderr": "",
+      "execArgvForwarded": [
+        "--permission",
+        "--allow-fs-read=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-fs-write=/var/folders/qh/9g4nkxyd4_b41v4nz0qpt8b40000gn/T/cc-s2-probe-pOI1Ye/allowed",
+        "--allow-child-process",
+        "--allow-worker"
+      ]
+    }
+  ]
+}
