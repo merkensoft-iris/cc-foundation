@@ -21,6 +21,7 @@
     "packages/*/validators",
     "packages/*/test",
     "scripts",
+    "docs/adr/*/prototype",
     "*.ts"
   ],
   "exclude": ["**/node_modules", "**/dist", "packages/*/test/fixtures"]

@@ -160,8 +160,9 @@ Example: `google-calendar` (abbreviated):
     "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
     "tokenUrl": "https://oauth2.googleapis.com/token",
     "scopes": [
-      { "scope": "https://www.googleapis.com/auth/calendar.events", "reason": "Create and update Command Center events", "optional": false },
-      { "scope": "https://www.googleapis.com/auth/calendar.readonly", "reason": "Flag conflicts with your other events", "optional": true }
+      { "scope": "https://www.googleapis.com/auth/calendar.events", "reason": "Create, update and read Command Center events (including the primary calendar)", "optional": false },
+      { "scope": "https://www.googleapis.com/auth/calendar.readonly", "reason": "List your calendars and flag conflicts with your other events", "optional": true },
+      { "scope": "https://www.googleapis.com/auth/calendar.calendars", "reason": "Create a Command Center calendar when you choose one", "optional": true }
     ]
   },
   "permissions": {
@@ -282,15 +283,16 @@ Rules:
 | Method | Set up by | Stored | Injected | Refresh and expiry |
 |---|---|---|---|---|
 | `api_key` | The user pastes the key in the binding dialog, or a discovery run captures it ([06](06-connector-discovery.md)) | `safeStorage` ciphertext (SecretRef) | The host adds `inject.name: prefix + key` to each request | None. A 401 sets health `auth_expired` |
-| `oauth2` | Authorization code with PKCE in the system browser, redirected to `http://127.0.0.1:<random port>/callback` (RFC 8252 loopback) | Access and refresh tokens as SecretRefs | `Authorization: Bearer <access>` | The host refreshes before expiry. A failed refresh sets health `auth_expired` |
+| `oauth2` | Authorization code with PKCE (S256) in the system browser, redirected to `http://127.0.0.1:<random port>/callback` (RFC 8252 loopback), run by main/the host, never inside the connector run | Access and refresh tokens as SecretRefs | `Authorization: Bearer <access>` | The host refreshes before expiry and checks granted scopes. A failed refresh (`invalid_grant`) sets health `auth_expired` |
 | `browser_session` | The user signs in by hand in the session window ([04 §5.4](04-platform.md#54-flows)) | The browser profile on disk | Guarded context | Detected by probe and challenge signatures, which lead to `needs_user` |
 | `none` | | | | |
 
 OAuth client registration:
 
 1. v1 supports **bring-your-own client** (`clientRegistration: 'byo'`). The user creates a Desktop OAuth client in their own Google Cloud project, and CC guides the steps. This is the same setup the user already did for the Gmail MCP server in `regime/plan.md` §7.1.
-2. Google refresh tokens expire after 7 days while the consent screen is in "Testing" mode. The guide tells the user to publish the consent screen, as `regime/plan.md` §7.2 notes.
+2. Google refresh tokens expire after 7 days while an External consent screen is in "Testing" mode. For a single-account project the guide recommends the **Personal** user type (no verification, no unverified-app warning and no 7-day expiry; irreversible and locked to that one Google Account), **Internal** for a Workspace organisation, or **Publish app** to move an External consent screen to "In production" (no 7-day expiry; unverified sensitive scopes show the unverified-app warning with a 100-new-user cap), as `regime/plan.md` §7.2 notes ([ADR 0010](../adr/0010-google-calendar-round-trip.md)).
 3. A publisher-registered client (`'publisher'`) would need Google's app verification for restricted scopes such as Gmail. That is OQ-05-01.
+4. The loopback listener (bound to `127.0.0.1` on an ephemeral port, checking `Host`, path and `state`, closed after one response or timeout) and the token endpoint calls belong to main/the Connector Host, never to connector code (`node:http` is denied to connectors, §12, and `ScopedHttp` allows only HTTPS hosts in `permissions.network.hosts`). Connector manifests list only the API hosts. Verified in [ADR 0010](../adr/0010-google-calendar-round-trip.md).
 
 ## 8. Permissions and consent
 
