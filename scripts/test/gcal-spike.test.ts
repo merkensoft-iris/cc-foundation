@@ -12,22 +12,22 @@ import {
   OAuthDeniedError,
   refreshAccessToken,
   startLoopbackListener,
-} from '../../docs/adr/0009-google-calendar-round-trip/prototype/oauth.ts';
+} from '../../docs/adr/0010-google-calendar-round-trip/prototype/oauth.ts';
 import {
   createGoogleCalendarProvider,
   type ChangesCursor,
-} from '../../docs/adr/0009-google-calendar-round-trip/prototype/provider.ts';
+} from '../../docs/adr/0010-google-calendar-round-trip/prototype/provider.ts';
 import {
   jsonResponse,
   ProviderError,
   type CalendarEventInput,
   type HttpClient,
   type HttpRequest,
-} from '../../docs/adr/0009-google-calendar-round-trip/prototype/types.ts';
+} from '../../docs/adr/0010-google-calendar-round-trip/prototype/types.ts';
 import {
   FakeGoogle,
   type FakeGoogleOptions,
-} from '../../docs/adr/0009-google-calendar-round-trip/prototype/fake-google.ts';
+} from '../../docs/adr/0010-google-calendar-round-trip/prototype/fake-google.ts';
 
 const SCOPES = {
   events: 'https://www.googleapis.com/auth/calendar.events',
@@ -143,7 +143,7 @@ function weeklyInput(overrides: Partial<CalendarEventInput> = {}): CalendarEvent
   };
 }
 
-describe('P0-07 S4 Google Calendar spike (ADR 0009)', () => {
+describe('P0-07 S4 Google Calendar spike (ADR 0010)', () => {
   it('P0-07 extended properties: writes cc_ws, cc_series, cc_instance and cc_rev as private properties and validates Google limits', async () => {
     const { fake, authedHttp } = inMemoryGoogle();
     const provider = createGoogleCalendarProvider(authedHttp, { workspaceHash: 'a'.repeat(64) });
@@ -610,7 +610,7 @@ describe('P0-07 S4 Google Calendar spike (ADR 0009)', () => {
   it('P0-07 recorded fixture: replays create, lookup, stale-update 412, delete and stripped-tombstone sync offline', async () => {
     const fixturePath = fileURLToPath(
       new URL(
-        '../../docs/adr/0009-google-calendar-round-trip/fixtures/round-trip.json',
+        '../../docs/adr/0010-google-calendar-round-trip/fixtures/round-trip.json',
         import.meta.url,
       ),
     );

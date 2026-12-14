@@ -1,5 +1,5 @@
 /**
- * Spike-local types for ADR 0009 (P0-07, S4), mirroring calendar@1 (02 §9.1) and the
+ * Spike-local types for ADR 0010 (P0-07, S4), mirroring calendar@1 (02 §9.1) and the
  * host's HTTP surface (05 §6). They live here so the spike does not pre-empt P2-02
  * (@cc/connector-sdk) or P2-07 (the google-calendar connector in cc-connectors).
  */

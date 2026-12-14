@@ -1,7 +1,7 @@
 /**
- * Manual, owner-run live acceptance check for ADR 0009 (05 §13 item 8). Never run in CI.
+ * Manual, owner-run live acceptance check for ADR 0010 (05 §13 item 8). Never run in CI.
  *
- *   node docs/adr/0009-google-calendar-round-trip/prototype/live-check.ts
+ *   node docs/adr/0010-google-calendar-round-trip/prototype/live-check.ts
  *
  * Prompts for a BYO Desktop OAuth client's ID and secret on the local terminal (never
  * written to disk, logged or passed to an agent), opens the system browser for consent,
@@ -103,7 +103,7 @@ async function main(): Promise<void> {
   }
   const rl = createInterface({ input: stdin, output: stdout });
   try {
-    stdout.write('Command Center ADR 0009 live check (synthetic test calendar only).\n');
+    stdout.write('Command Center ADR 0010 live check (synthetic test calendar only).\n');
     const clientId = await rl.question('Desktop OAuth client ID: ');
     const clientSecret = await promptHidden(rl, 'Desktop OAuth client secret (hidden): ');
     const client = { clientId: clientId.trim(), ...(clientSecret === '' ? {} : { clientSecret }) };
@@ -150,7 +150,7 @@ async function main(): Promise<void> {
       ccSeriesId: 'ser_spike_live',
       ccWorkspaceHash: workspaceHash,
       ccRev: 1,
-      description: 'Synthetic ADR 0009 live check event',
+      description: 'Synthetic ADR 0010 live check event',
       start: { dateTime: '2027-01-15T10:00:00+05:30', timeZone: 'Asia/Kolkata' },
       end: { dateTime: '2027-01-15T10:30:00+05:30', timeZone: 'Asia/Kolkata' },
       busy: true as const,

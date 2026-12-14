@@ -1,4 +1,4 @@
-# ADR 0009 measurements and source checks
+# ADR 0010 measurements and source checks
 
 Checked on 2026-12-14 on macOS (arm64), Node 26.13.0, pnpm 12.18.0, Vitest 5.1.0. All tests
 run offline under `@cc/test-kit`'s network guard; loopback HTTP runs on `127.0.0.1` with an

@@ -1,4 +1,4 @@
-# 0009. S4 Google Calendar round trip: extended properties, sync tokens and BYO loopback OAuth
+# 0010. S4 Google Calendar round trip: extended properties, sync tokens and BYO loopback OAuth
 
 - **Status:** accepted
 - **Date:** 2026-12-14
@@ -31,11 +31,11 @@ Can `google-calendar` implement `calendar@1` (02 §9.1) on Google Calendar API v
   No new runtime dependency; only `node:crypto`, `node:http` and `fetch`.
 - **Upstream documentation:** Google's Calendar v3 reference and guides, OAuth 2.0 desktop and
   consent-screen documentation, and RFC 8252 / RFC 7636, read on 2026-12-14 (page revision dates
-  in [measurements.md](0009-google-calendar-round-trip/measurements.md#upstream-sources-checked-2026-12-14)).
+  in [measurements.md](0010-google-calendar-round-trip/measurements.md#upstream-sources-checked-2026-12-14)).
   Where two Google pages disagree, the design avoids depending on the ambiguous behaviour and
   the live check confirms it.
 - **Offline prototype and fixtures** (in
-  [0009-google-calendar-round-trip/](0009-google-calendar-round-trip/)):
+  [0010-google-calendar-round-trip/](0010-google-calendar-round-trip/)):
   - `prototype/provider.ts`: `calendar@1` provider over an injected HTTP client.
   - `prototype/oauth.ts`: host-side PKCE S256, `127.0.0.1` ephemeral-port loopback listener,
     authorization-code exchange and refresh.
@@ -287,7 +287,7 @@ credentials (05 §13 item 8; repository rule 9).
 
 1. Run:
    ```sh
-   node docs/adr/0009-google-calendar-round-trip/prototype/live-check.ts
+   node docs/adr/0010-google-calendar-round-trip/prototype/live-check.ts
    ```
    (The script exits immediately if `CI` is set. Client ID and secret are read on the local
    terminal with the secret hidden, kept in memory only, and never written to disk or logged.)
@@ -318,12 +318,12 @@ tokens in the app's binding dialog (stored by `safeStorage`).
 
 ## Evidence
 
-- [0009-google-calendar-round-trip/measurements.md](0009-google-calendar-round-trip/measurements.md):
+- [0010-google-calendar-round-trip/measurements.md](0010-google-calendar-round-trip/measurements.md):
   per-test matrix, request counts, quota arithmetic and all upstream URLs with revision dates.
-- [0009-google-calendar-round-trip/README.md](0009-google-calendar-round-trip/README.md): file
+- [0010-google-calendar-round-trip/README.md](0010-google-calendar-round-trip/README.md): file
   map and the offline command (`pnpm exec vitest run --project unit scripts/test/gcal-spike.test.ts`).
 - `scripts/test/gcal-spike.test.ts` and
-  [0009-google-calendar-round-trip/prototype/](0009-google-calendar-round-trip/prototype/) in
+  [0010-google-calendar-round-trip/prototype/](0010-google-calendar-round-trip/prototype/) in
   this PR; live-check output to be attached by the owner in the P2-07 / Gate P2 record.
 - Upstream: [Events: list](https://developers.google.com/workspace/calendar/api/v3/reference/events/list?hl=en),
   [Synchronize resources](https://developers.google.com/workspace/calendar/api/guides/sync?hl=en),

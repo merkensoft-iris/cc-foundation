@@ -29,4 +29,4 @@ on `main`; if two open PRs take the same number, the one merged later renumbers.
 | 0006   | P0-12 | [S8 Verifiable packages](0006-s8-verifiable-packages.md)            | accepted |
 | 0007   | P1-17 | [Backup encryption](0007-backup-encryption.md)                      | accepted |
 | 0008   | F0    | [Engine-owned UI](0008-engine-owned-ui.md)                          | accepted |
-| 0009   | P0-07 | [S4 Google Calendar round trip](0009-google-calendar-round-trip.md) | accepted |
+| 0010   | P0-07 | [S4 Google Calendar round trip](0010-google-calendar-round-trip.md) | accepted |

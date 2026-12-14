@@ -1,9 +1,9 @@
-# ADR 0009 spike material (P0-07, S4 Google Calendar round trip)
+# ADR 0010 spike material (P0-07, S4 Google Calendar round trip)
 
 All material here runs offline. No Google account, OAuth client or credential is used or
 needed for the automated suite.
 
-- [ADR 0009](../0009-google-calendar-round-trip.md): question, method, result, decision,
+- [ADR 0010](../0010-google-calendar-round-trip.md): question, method, result, decision,
   consequences, owner manual live check and evidence.
 - [measurements.md](measurements.md): request counts, quota arithmetic, test matrix and
   upstream documentation checked on 2026-12-14.
@@ -20,7 +20,7 @@ needed for the automated suite.
 - [fixtures/round-trip.json](fixtures/round-trip.json): synthetic recorded HTTP exchanges for
   one reference-scenario instance (`ser_ceo_weekly` / `mtg_m0042`).
 - [prototype/live-check.ts](prototype/live-check.ts): manual, owner-run live check (refuses
-  `CI=true`, prompts locally without storing credentials; steps in ADR 0009).
+  `CI=true`, prompts locally without storing credentials; steps in ADR 0010).
 
 ## Run
 
