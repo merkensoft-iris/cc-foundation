@@ -42,7 +42,10 @@ describe('the pinned connector Node (ADR 0009)', () => {
     mkdirSync(join(src, ROOT, 'bin'), { recursive: true });
     writeFileSync(join(src, ROOT, 'bin', 'node'), '#!/bin/sh\necho fake node\n');
     writeFileSync(join(src, ROOT, 'README.md'), 'not shipped\n');
-    const tar = spawnSync('tar', ['-czf', join(dir, FILE), '-C', src, ROOT], { encoding: 'utf8' });
+    // Relative paths only: Git's GNU tar on Windows reads "C:..." as a remote host.
+    const systemTar = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe');
+    const tarBin = process.platform === 'win32' && existsSync(systemTar) ? systemTar : 'tar';
+    const tar = spawnSync(tarBin, ['-czf', join('..', FILE), ROOT], { cwd: src, encoding: 'utf8' });
     expect(tar.status, tar.stderr).toBe(0);
     archive = new Uint8Array(readFileSync(join(dir, FILE)));
     pins = { 'linux-x64': { file: FILE, sha256: sha256(archive) } };

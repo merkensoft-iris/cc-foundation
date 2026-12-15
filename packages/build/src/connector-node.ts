@@ -100,6 +100,18 @@ export interface StagedConnectorNode {
   readonly fromCache: boolean;
 }
 
+/**
+ * The tar to extract with. On Windows the one on PATH may be Git's GNU tar, which cannot
+ * read .zip; Windows' own bsdtar in System32 can.
+ */
+function tarCommand(): string {
+  if (process.platform === 'win32') {
+    const systemTar = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe');
+    if (existsSync(systemTar)) return systemTar;
+  }
+  return 'tar';
+}
+
 function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -148,7 +160,8 @@ export async function stageConnectorNode(
     const archivePath = join(scratch, archive.file);
     writeFileSync(archivePath, bytes);
     // bsdtar (macOS, Windows 10+) reads both .tar.gz and .zip; Linux targets use .tar.gz.
-    const tar = spawnSync('tar', ['-xf', archivePath, '-C', scratch], { encoding: 'utf8' });
+    // Relative paths and the scratch dir as cwd: GNU tar reads "C:..." as a remote host.
+    const tar = spawnSync(tarCommand(), ['-xf', archive.file], { cwd: scratch, encoding: 'utf8' });
     if (tar.status !== 0) {
       throw new Error(
         `cannot extract ${archive.file}: ${(tar.stderr ?? '').trim() || String(tar.error)}`,
