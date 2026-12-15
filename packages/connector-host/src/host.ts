@@ -149,7 +149,8 @@ function redactLine(
 
 /**
  * The run child's whole environment: nothing inherited from the host. TMPDIR/TEMP point at
- * the per-run directory; Windows needs SystemRoot for its own DLL loading.
+ * the per-run directory; Windows needs SystemRoot for its own DLL loading. (On Windows libuv
+ * adds its fixed list of system variables, such as PATH and USERPROFILE, to any child.)
  */
 function runEnvironment(runDir: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { TMPDIR: runDir, TEMP: runDir, TMP: runDir };

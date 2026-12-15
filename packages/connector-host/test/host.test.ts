@@ -550,7 +550,9 @@ describe('run isolation (ADR 0009)', () => {
               const run = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
               if (run.error) throw run.error;
             }),
-            env: Object.keys(process.env).filter((name) => /^(CC_|PATH$|HOME$|USERPROFILE$)/i.test(name)),
+            env: Object.keys(process.env).filter((name) => name.startsWith('CC_')),
+            posixHomeOrPath:
+              process.platform === 'win32' ? null : (process.env.HOME ?? process.env.PATH ?? null),
             worker: await outcome(async () => {
               await new Promise((resolve, reject) => {
                 const worker = new Worker('self.postMessage(1)', { eval: true });
@@ -590,8 +592,11 @@ describe('run isolation (ADR 0009)', () => {
           writeOutside: 'denied',
           childProcess: 'denied',
           worker: 'denied',
-          // Nothing of the host's environment reaches the run.
+          // No host variable reaches the run. (On Windows libuv always copies a fixed set of
+          // system variables such as PATH and SystemRoot; those hold no host secrets.)
           env: [],
+          // On macOS and Linux the run's environment is empty: not even HOME or PATH.
+          posixHomeOrPath: null,
         });
       }
     } finally {
