@@ -234,7 +234,7 @@ describe('AC-05-06 connector health through the core', () => {
         firstSeenAt: stored[0]?.doc['lastSeenAt'],
       });
     } finally {
-      await rm(tmp, { recursive: true, force: true });
+      await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       await testCore.dispose();
     }
   }, 30_000);

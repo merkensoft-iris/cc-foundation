@@ -256,5 +256,9 @@ export async function tempDir(
   prefix: string,
 ): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), prefix));
-  return { dir, cleanup: async () => rm(dir, { recursive: true, force: true }) };
+  return {
+    dir,
+    // On Windows a process that just exited may hold its files a moment longer.
+    cleanup: async () => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
+  };
 }

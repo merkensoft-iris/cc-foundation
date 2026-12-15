@@ -68,6 +68,13 @@ const STATE_CAP_BYTES = 64 * 1024; // 05 §6: 64 KB per binding
 const IDEMPOTENCY_WINDOW_MS = 30 * 86_400_000; // 05 §10.2 rule 3
 const RETRY_BACKOFF_MS = [60_000, 300_000, 1_500_000]; // 05 §10.2 rule 4: 1, 5 and 25 minutes
 const ABORT_GRACE_MS = 2_000;
+
+/** Resolves when `done` does, or after `ms`, whichever is first; leaves no timer behind. */
+async function waitAtMost(done: Promise<void>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([done, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  clearTimeout(timer);
+}
 const MAX_CONCURRENT_RUNS = 4; // 05 §10.2 rule 2
 const MAX_LOG_LINES = 500;
 const MAX_LOG_TEXT = 2_000;
@@ -747,6 +754,7 @@ export class ConnectorHost {
       maxMemoryMb: pkg.manifest.limits.maxMemoryMb,
     });
 
+    let exited: Promise<void> = Promise.resolve();
     try {
       return await new Promise<RunResult>((resolve) => {
         const child = spawn(this.#nodeForRun(), [...flags, this.#wrapperPath], {
@@ -755,6 +763,10 @@ export class ConnectorHost {
           env: runEnvironment(runDir),
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
+        });
+        exited = new Promise<void>((done) => {
+          child.once('close', () => done());
+          child.once('error', () => done());
         });
         const startedIso = startedAt.toISOString();
         const stdin = child.stdin;
@@ -884,7 +896,12 @@ export class ConnectorHost {
         timers.deadline.unref();
       });
     } finally {
-      await rm(runDir, { recursive: true, force: true }).catch(() => undefined);
+      // The run dir is the child's cwd: Windows refuses to remove it until the child is gone.
+      // settle() kills a lingering child after ABORT_GRACE_MS, so this wait is bounded.
+      await waitAtMost(exited, ABORT_GRACE_MS * 2);
+      await rm(runDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(
+        () => undefined,
+      );
     }
   }
 
