@@ -12,6 +12,8 @@
  *   (05 §11 rule 3).
  */
 import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 import { addEvidence, createActionItem, isActive } from '@cc/domain';
 import type {
@@ -21,10 +23,11 @@ import type {
   FixItemSink,
   IngestSink,
   RecordStore,
+  RunLogLine,
   RunSink,
 } from '@cc/connector-host';
 import type { ActionItem, Actor, Run } from '@cc/schemas';
-import type { Store, ReadTx, WriteTx } from '@cc/store';
+import { blobPath, type Store, type ReadTx, type WriteTx } from '@cc/store';
 
 import type { Clock } from './clock.js';
 import { domainContext } from './domain.js';
@@ -37,6 +40,20 @@ type WorkstreamId = `ws_${string}`;
 
 /** The system component that owns connector ingest and health (04 §3). */
 const CONNECTOR_SYSTEM: Actor = { kind: 'system', component: 'ingest' };
+
+/** Writes a run log as a content-addressed blob and returns its sha256. */
+function writeLogBlob(blobsDir: string, log: readonly RunLogLine[]): string {
+  const bytes = Buffer.from(log.map((line) => `${JSON.stringify(line)}\n`).join(''), 'utf8');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const target = blobPath(blobsDir, sha256);
+  if (!existsSync(target)) {
+    mkdirSync(dirname(target), { recursive: true });
+    const partial = `${target}.${String(process.pid)}.partial`;
+    writeFileSync(partial, bytes);
+    renameSync(partial, target);
+  }
+  return sha256;
+}
 
 /** Row IDs are a sha256 of the natural key, so an upsert reads by primary key. */
 function rowId(...parts: string[]): string {
@@ -279,6 +296,11 @@ export function connectorHostPorts(deps: {
   // the step runner, P2-05); until then the run's binding and action live in the events.
   const runSink: RunSink = {
     async write(entry) {
+      // The redacted run log (05 §10.2 rule 6) is a content-addressed blob, one JSON line
+      // per entry, referenced by Run.logSha256 (03 §5.8). Writing it first is safe: a blob
+      // nobody references is harmless, and the same log always lands at the same path.
+      const logSha256 =
+        entry.log.length === 0 ? undefined : writeLogBlob(store.blobsDir, entry.log);
       store.command({ actor: CONNECTOR_SYSTEM }, (tx) => {
         const runId = newId('run', clock);
         const run: Run = {
@@ -292,6 +314,7 @@ export function connectorHostPorts(deps: {
             bindingId: entry.bindingId as BindingId,
             runId,
           },
+          ...(logSha256 === undefined ? {} : { logSha256 }),
         };
         tx.insert('runs', { ...run, version: 1 });
         append(

@@ -4,7 +4,7 @@
  * health transitions with the "Fix connector" item (AC-05-06), byte-identical reruns
  * (C-05-06), and the ADR 0009 isolation fence.
  */
-import { writeFile } from 'node:fs/promises';
+import { symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -62,6 +62,15 @@ export const actions = {
     return { tampered: true };
   },
   bad_output: async () => 'not an object',
+  leaky_error: async (ctx) => {
+    const res = await ctx.http.request({ method: 'GET', url: 'https://api.example.com/x' });
+    ctx.log('error', 'service answered', { echo: { body: await res.text() } });
+    throw new Error('service said: ' + (await res.text()) + ' (cwd ' + process.cwd() + ')');
+  },
+  leaky_needs_user: async (ctx) => {
+    const res = await ctx.http.request({ method: 'GET', url: 'https://api.example.com/x' });
+    ctx.needsUser('auth_expired', 'service said: ' + (await res.text()));
+  },
   chatty: async (ctx) => {
     ctx.log('warn', 'echoing what the service sent: Bearer TOKEN-fixture-123', {
       echoed: 'TOKEN-fixture-123',
@@ -84,7 +93,9 @@ export const syncs = {
 };
 export const healthCheck = async (ctx) => {
   const res = await ctx.http.request({ method: 'GET', url: 'https://api.example.com/health' });
-  return res.status === 200 ? { ok: true, detail: 'fine' } : { ok: false, detail: 'status ' + res.status };
+  return res.status === 200
+    ? { ok: true, detail: 'fine' }
+    : { ok: false, detail: 'status ' + res.status + ': ' + (await res.text()) };
 };
 `;
 
@@ -149,6 +160,14 @@ function wellBehavedManifest(overrides: Record<string, unknown> = {}): Record<st
         ...ACTION_DEFAULTS,
       },
       { name: 'chatty', title: 'Chatty', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      { name: 'leaky_error', title: 'Leaky', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      {
+        name: 'leaky_needs_user',
+        title: 'Leaky',
+        risk: 'read',
+        idempotent: false,
+        ...ACTION_DEFAULTS,
+      },
     ],
     overrides,
   );
@@ -334,6 +353,48 @@ describe('ConnectorHost', () => {
       expect(entry.log[0]?.msg).toBe('echoing what the service sent: Bearer [redacted]');
       expect(entry.log[0]?.fields).toEqual({ echoed: '[redacted]', n: 1 });
       expect(JSON.stringify(fakes.runsLog)).not.toContain('TOKEN-fixture-123');
+    } finally {
+      await tmp.cleanup();
+    }
+  });
+
+  it('05 §10.2 rule 6 redacts credentials and paths from error, needs_user and health detail and deep log fields before they are stored', async () => {
+    const { tmp, host, fakes } = await wellBehavedHost();
+    try {
+      const id = 'bnd_testgcal0000000000000001';
+      fakes.auth = {
+        method: 'api_key',
+        inject: { in: 'query', name: 'key' },
+        value: 'KEY-fixture',
+      };
+      // A service that echoes the request URL, injected key included, in its error body.
+      const echo = {
+        status: 400,
+        headers: {},
+        body: 'bad request: GET https://api.example.com/x?key=KEY-fixture',
+      };
+      fakes.enqueue(echo);
+      const failed = await host.invoke(id, 'leaky_error', {});
+      expect(failed).toMatchObject({ status: 'failed' });
+      fakes.enqueue(echo);
+      const needs = await host.invoke(id, 'leaky_needs_user', {});
+      expect(needs).toMatchObject({ status: 'needs_user', reason: 'auth_expired' });
+      fakes.enqueue(echo);
+      const health = await host.healthCheck(id);
+      expect(health.ok).toBe(false);
+
+      const stored = JSON.stringify({
+        runs: fakes.runsLog,
+        binding: fakes.bindings.get(id),
+        outcomes: [failed, needs, health],
+      });
+      expect(stored).toContain('key=[redacted]');
+      expect(stored).not.toContain('KEY-fixture');
+      expect(stored).not.toContain(tmp.dir);
+      if (failed.status === 'failed') expect(failed.message).toContain('(cwd <runs>');
+      // A non-scalar field is stored as redacted JSON text, never as the raw object.
+      const entry = fakes.runsLog[0] as { log: { fields?: Record<string, unknown> }[] };
+      expect(typeof entry.log[0]?.fields?.['echo']).toBe('string');
     } finally {
       await tmp.cleanup();
     }
@@ -527,7 +588,7 @@ describe('run isolation (ADR 0009)', () => {
     const tmp = await tempDir('cc-host-iso-');
     try {
       const probe = `
-        import { readFileSync, writeFileSync } from 'node:fs';
+        import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
         import { spawnSync } from 'node:child_process';
         import { Worker } from 'node:worker_threads';
         import { fileURLToPath } from 'node:url';
@@ -546,6 +607,10 @@ describe('run isolation (ADR 0009)', () => {
             readOutside: await outcome(async () => { readFileSync(path.join(pkgDir, '..', 'outside.txt'), 'utf8'); }),
             writeInside: await outcome(async () => { writeFileSync('out.txt', 'x'); }),
             writeOutside: await outcome(async () => { writeFileSync(path.join(pkgDir, 'nope.txt'), 'x'); }),
+            symlinkOut: await outcome(async () => {
+              symlinkSync(path.join(pkgDir, '..'), 'escape', 'junction');
+              readFileSync(path.join('escape', 'outside.txt'), 'utf8');
+            }),
             childProcess: await outcome(async () => {
               const run = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
               if (run.error) throw run.error;
@@ -590,6 +655,8 @@ describe('run isolation (ADR 0009)', () => {
           readOutside: 'denied',
           writeInside: 'ok',
           writeOutside: 'denied',
+          // A run cannot make its own link out of its scope.
+          symlinkOut: 'denied',
           childProcess: 'denied',
           worker: 'denied',
           // No host variable reaches the run. (On Windows libuv always copies a fixed set of
@@ -601,6 +668,84 @@ describe('run isolation (ADR 0009)', () => {
       }
     } finally {
       delete process.env['CC_HOST_ONLY_SECRET'];
+      await tmp.cleanup();
+    }
+  });
+});
+
+describe('package symlinks (ADR 0009: links would escape the run fs scope)', () => {
+  const MODULE = `
+    import { readFileSync } from 'node:fs';
+    export const actions = {
+      read_link: async () => ({ text: readFileSync(new URL('./home/outside.txt', import.meta.url), 'utf8') }),
+    };
+    export const healthCheck = async () => ({ ok: true, detail: 'fine' });
+  `;
+  const MANIFEST = manifestWith([
+    { name: 'read_link', title: 'Read link', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+  ]);
+
+  it('loadPackage refuses a package that holds a link to a directory outside it', async () => {
+    const tmp = await tempDir('cc-host-link-');
+    try {
+      await writeFile(path.join(tmp.dir, 'outside.txt'), 'profile data');
+      const dir = await fixturePackage({
+        dir: `${tmp.dir}/pkg`,
+        manifest: MANIFEST,
+        module: MODULE,
+      });
+      // dist/home -> the directory above the package ('junction' is ignored off Windows).
+      await symlink(tmp.dir, path.join(dir, 'dist', 'home'), 'junction');
+      const host = new ConnectorHost({ ports: await new FakePorts().ports(), runsDir: tmp.dir });
+      await expect(host.loadPackage(dir)).rejects.toMatchObject({ code: 'E_PACKAGE' });
+    } finally {
+      await tmp.cleanup();
+    }
+  });
+
+  // File symlinks need a privilege on Windows; the junction cases above and below cover it.
+  it.skipIf(process.platform === 'win32')(
+    'loadPackage refuses a package that holds a symlinked file',
+    async () => {
+      const tmp = await tempDir('cc-host-link-');
+      try {
+        await writeFile(path.join(tmp.dir, 'outside.txt'), 'profile data');
+        const dir = await fixturePackage({
+          dir: `${tmp.dir}/pkg`,
+          manifest: MANIFEST,
+          module: MODULE,
+        });
+        await symlink(path.join(tmp.dir, 'outside.txt'), path.join(dir, 'dist', 'data.txt'));
+        const host = new ConnectorHost({ ports: await new FakePorts().ports(), runsDir: tmp.dir });
+        await expect(host.loadPackage(dir)).rejects.toThrow(/symbolic link.*data\.txt/);
+      } finally {
+        await tmp.cleanup();
+      }
+    },
+  );
+
+  it('a link added after load stops the next run before the connector starts', async () => {
+    const tmp = await tempDir('cc-host-link-');
+    try {
+      await writeFile(path.join(tmp.dir, 'outside.txt'), 'profile data');
+      const dir = await fixturePackage({
+        dir: `${tmp.dir}/pkg`,
+        manifest: MANIFEST,
+        module: MODULE,
+      });
+      const fakes = new FakePorts();
+      const host = new ConnectorHost({
+        ports: await fakes.ports(),
+        runsDir: tmp.dir,
+        wrapperPath: WRAPPER_PATH,
+      });
+      await host.loadPackage(dir);
+      await symlink(tmp.dir, path.join(dir, 'dist', 'home'), 'junction');
+      fakes.addBinding('bnd_linked0000000000000000001', 'linked');
+      const outcome = await host.invoke('bnd_linked0000000000000000001', 'read_link', {});
+      expect(outcome).toMatchObject({ status: 'failed', code: 'E_PACKAGE' });
+      expect(JSON.stringify(outcome)).not.toContain('profile data');
+    } finally {
       await tmp.cleanup();
     }
   });

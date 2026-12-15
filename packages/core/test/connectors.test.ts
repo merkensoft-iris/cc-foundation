@@ -4,12 +4,14 @@
  * binding reads auth_expired, and the "Fix connector gcal-main" item exists, owned by the
  * user; when health returns to ok, the recovery is recorded as evidence on the item.
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ConnectorHost } from '@cc/connector-host';
+import { blobPath } from '@cc/store';
 import { describe, expect, it } from 'vitest';
 
 import { systemClock } from '../src/clock.js';
@@ -28,6 +30,7 @@ const FIXTURE_MODULE = `
 export const actions = {
   list_events: async (ctx, input) => {
     const res = await ctx.http.request({ method: 'GET', url: 'https://api.example.com/events' });
+    ctx.log('info', 'listed events', { status: res.status });
     if (res.status === 401) throw new Error('service refused the credential');
     if (res.status >= 400) throw new Error('request failed: ' + res.status);
     ctx.emit({
@@ -207,6 +210,19 @@ describe('AC-05-06 connector health through the core', () => {
       const runs = testCore.core.store.read((tx) => tx.list('runs'));
       expect(runs.filter((run) => run.kind === 'connector_action')).toHaveLength(1);
       expect(runs[0]?.actor).toMatchObject({ kind: 'connector', bindingId: BINDING });
+      // Its redacted log is a content-addressed blob the Run references (05 §10.2 rule 6).
+      const logSha256 = runs[0]?.logSha256;
+      expect(logSha256).toMatch(/^[0-9a-f]{64}$/);
+      const logText = await readFile(
+        blobPath(testCore.core.store.blobsDir, logSha256 ?? ''),
+        'utf8',
+      );
+      expect(createHash('sha256').update(logText).digest('hex')).toBe(logSha256);
+      expect(JSON.parse(logText.split('\n')[0] ?? '')).toMatchObject({
+        level: 'info',
+        msg: 'listed events',
+        fields: { status: 401 },
+      });
 
       // A renewed token: the next run succeeds, health returns to ok, and the recovery
       // lands as evidence on the fix item.

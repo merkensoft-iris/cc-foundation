@@ -12,8 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import fs from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -106,43 +106,86 @@ function connectorStateKey(key: string): string {
   return `connector.${key}`;
 }
 
-/** The auth values a run's logs must never contain. */
+/** The auth values nothing the host stores may contain, in the forms they travel in. */
 function secretsOf(auth: AuthMaterial): string[] {
-  switch (auth.method) {
-    case 'api_key':
-      return [auth.value, `${auth.inject.prefix ?? ''}${auth.value}`].filter((v) => v.length >= 4);
-    case 'oauth2':
-      return auth.accessToken.length >= 4 ? [auth.accessToken] : [];
-    case 'none':
-      return [];
-  }
+  const raw =
+    auth.method === 'api_key'
+      ? [`${auth.inject.prefix ?? ''}${auth.value}`, auth.value]
+      : auth.method === 'oauth2'
+        ? [auth.accessToken]
+        : [];
+  const forms = raw.flatMap((value) => [
+    value,
+    encodeURIComponent(value),
+    new URLSearchParams({ v: value }).toString().slice(2),
+  ]);
+  return [...new Set(forms)].filter((value) => value.length >= 4);
 }
 
-function redactText(secrets: readonly string[], text: string): string {
-  let out = text;
-  for (const secret of secrets) out = out.split(secret).join('[redacted]');
-  return out.length > MAX_LOG_TEXT ? `${out.slice(0, MAX_LOG_TEXT)}…` : out;
-}
+/** Redacts one child-originated string before the host stores or reports it. */
+export type Redactor = (text: string) => string;
 
-/** One run log line as the host keeps it: injected secrets redacted, text capped (05 §6). */
-function redactLine(
+/**
+ * Every string a run hands back (log lines, error and needs_user detail, health detail,
+ * stderr) passes through this before it is stored: injected credentials become
+ * `[redacted]`, the run's directories and the user's home become placeholders, and the
+ * text is capped (05 §6, §10.2 rule 6).
+ */
+export function makeRedactor(
   secrets: readonly string[],
+  paths: readonly { readonly path: string; readonly as: string }[],
+): Redactor {
+  const pathForms = paths
+    .flatMap(({ path: p, as }) => [
+      { from: p, as },
+      { from: p.replaceAll('\\', '/'), as },
+      { from: pathToFileURL(p).href, as },
+    ])
+    .filter(({ from }) => from.length > 1)
+    // Longest first, so a run dir inside the home dir is named as the run dir.
+    .sort((a, b) => b.from.length - a.from.length);
+  const sortedSecrets = [...secrets].sort((a, b) => b.length - a.length);
+  return (text) => {
+    let out = text;
+    for (const secret of sortedSecrets) out = out.split(secret).join('[redacted]');
+    for (const { from, as } of pathForms) out = out.split(from).join(as);
+    return out.length > MAX_LOG_TEXT ? `${out.slice(0, MAX_LOG_TEXT)}…` : out;
+  };
+}
+
+/** A log field as stored: scalars stay, anything else becomes redacted JSON text. */
+function redactField(redact: Redactor, value: unknown): string | number | boolean {
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value === 'string') return redact(value);
+  let text: string;
+  try {
+    text = JSON.stringify(value) ?? String(value);
+  } catch {
+    text = String(value);
+  }
+  return redact(text);
+}
+
+/** One run log line as the host keeps it: redacted, deep fields flattened (05 §6). */
+function redactLine(
+  redact: Redactor,
   at: string,
   message: Extract<ChildToHost, { type: 'log' }>,
 ): RunLogLine {
+  const raw: unknown = message.fields;
   const fields =
-    message.fields === undefined
-      ? undefined
-      : Object.fromEntries(
-          Object.entries(message.fields).map(([name, value]) => [
-            name,
-            typeof value === 'string' ? redactText(secrets, value) : value,
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? Object.fromEntries(
+          Object.entries(raw as Record<string, unknown>).map(([name, value]) => [
+            redact(name),
+            redactField(redact, value),
           ]),
-        );
+        )
+      : undefined;
   return {
     at,
     level: message.level,
-    msg: redactText(secrets, String(message.msg)),
+    msg: redact(String(message.msg)),
     ...(fields === undefined ? {} : { fields }),
   };
 }
@@ -187,6 +230,8 @@ export const nodeFetchTransport: HttpTransport = async (req) => {
   const response = await fetch(req.url, {
     method: req.method,
     headers: req.headers,
+    // Never follow: ScopedHttp re-checks every hop against the allowlist (05 §6 rule 1).
+    redirect: 'manual',
     ...(req.body === undefined ? {} : { body: req.body }),
     signal: AbortSignal.timeout(req.timeoutMs),
   });
@@ -218,6 +263,53 @@ function semverCompare(a: string, b: string): number {
 export function realpathForFlags(p: string): string {
   const resolved = fs.realpathSync.native(p);
   return resolved.replace(/^\\\\\?\\([A-Za-z]:\\)/, '$1');
+}
+
+/**
+ * Refuses a package that holds any symbolic link (or Windows junction). Node's permission
+ * model follows links out of the allowed paths, so one link such as `dist/home -> /Users`
+ * would undo the run's fs scope (ADR 0009). A run cannot create links itself (symlink needs
+ * full fs access), so the package is the only place one can come from.
+ */
+export async function refuseSymlinks(dir: string): Promise<void> {
+  const pending = [dir];
+  while (pending.length > 0) {
+    const current = pending.pop() as string;
+    for (const entry of await readdir(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isSymbolicLink()) {
+        throw new HostError(
+          'E_PACKAGE',
+          `connector package holds a symbolic link, which would escape the run's fs scope: ${path.relative(dir, full)}`,
+        );
+      }
+      if (entry.isDirectory()) pending.push(full);
+    }
+  }
+}
+
+function realpathForFlagsOrSelf(p: string): string {
+  try {
+    return realpathForFlags(p);
+  } catch {
+    return p;
+  }
+}
+
+/** Redacts what a run result carries back from the child before anything stores it. */
+function redactResult(result: RunResult, redact: Redactor, invoke: InvokeSpec): RunResult {
+  let output = result.output;
+  if (invoke.kind === 'health' && typeof output === 'object' && output !== null) {
+    const reported = output as { ok?: unknown; detail?: unknown };
+    if (typeof reported.detail === 'string') {
+      output = { ...reported, detail: redact(reported.detail) };
+    }
+  }
+  return {
+    ...result,
+    ...(result.detail === undefined ? {} : { detail: redact(result.detail) }),
+    ...(output === undefined ? {} : { output }),
+  };
 }
 
 export interface ConnectorHostOptions {
@@ -256,8 +348,8 @@ interface Session {
   readonly bindingId: string;
   readonly pending: Map<number, (message: HostToChild) => void>;
   readonly log: RunLogLine[];
-  /** Injected auth values, redacted from every log line the run writes (05 §6). */
-  readonly secrets: readonly string[];
+  /** Redacts every string the run hands back (05 §6, §10.2 rule 6). */
+  readonly redact: Redactor;
   readonly checkOutput: (output: unknown) => void;
   records: StoredRecord[];
   sawUnauthorized: boolean;
@@ -297,6 +389,7 @@ export class ConnectorHost {
     // Realpath the package up front: the run child's entry URL and the permission
     // allowlist must both speak in real paths (macOS /tmp is a symlink).
     const realDir = await realpath(dir);
+    await refuseSymlinks(realDir);
     let raw: string;
     try {
       raw = await readFile(path.join(realDir, 'connector.json'), 'utf8');
@@ -704,6 +797,25 @@ export class ConnectorHost {
     invoke: InvokeSpec,
     checkOutput: (output: unknown) => void,
   ): Promise<RunResult> {
+    const paths = [
+      { path: pkg.dir, as: '<package>' },
+      { path: this.#runsDir, as: '<runs>' },
+      { path: realpathForFlagsOrSelf(this.#runsDir), as: '<runs>' },
+      { path: homedir(), as: '~' },
+    ];
+    const redactor = { current: makeRedactor([], paths) };
+    const result = await this.#runSession(binding, pkg, invoke, checkOutput, paths, redactor);
+    return redactResult(result, redactor.current, invoke);
+  }
+
+  async #runSession(
+    binding: BindingInfo,
+    pkg: LoadedConnector,
+    invoke: InvokeSpec,
+    checkOutput: (output: unknown) => void,
+    paths: readonly { readonly path: string; readonly as: string }[],
+    redactor: { current: Redactor },
+  ): Promise<RunResult> {
     let auth;
     try {
       auth = await this.#ports.secrets.authFor(binding.id);
@@ -721,8 +833,24 @@ export class ConnectorHost {
       }
       throw error;
     }
+    const redact = makeRedactor(secretsOf(auth), paths);
+    redactor.current = redact;
 
     const startedAt = this.#ports.clock.now();
+    // The package could have changed on disk since it was loaded: check again per run.
+    try {
+      await refuseSymlinks(pkg.dir);
+    } catch (error) {
+      return {
+        status: 'failed',
+        startedAt: startedAt.toISOString(),
+        code: error instanceof HostError ? error.code : 'E_PACKAGE',
+        detail: error instanceof Error ? error.message : String(error),
+        retryable: false,
+        records: [],
+        log: [],
+      };
+    }
     const timeoutMs = pkg.manifest.limits.timeoutSeconds * 1000;
     const deadline = new Date(startedAt.getTime() + timeoutMs);
     await mkdir(this.#runsDir, { recursive: true });
@@ -787,7 +915,7 @@ export class ConnectorHost {
           child,
           stdin,
           bindingId: binding.id,
-          secrets: secretsOf(auth),
+          redact,
           checkOutput,
           pending: new Map(),
           log: [],
@@ -934,7 +1062,7 @@ export class ConnectorHost {
       case 'log':
         if (session.log.length >= MAX_LOG_LINES) return;
         session.log.push(
-          redactLine(session.secrets, this.#ports.clock.now().toISOString(), message),
+          redactLine(session.redact, this.#ports.clock.now().toISOString(), message),
         );
         return;
       case 'done':
