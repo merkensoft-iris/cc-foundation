@@ -18,8 +18,18 @@
     },
     {
       "number": 4,
-      "file": "0004_connector_host.sql",
-      "sha256": "525822ca69a2489accbeb64b22f49150439f822e9fa5308bdb7f1d1abcc04724"
+      "file": "0004_policy_engine.sql",
+      "sha256": "b1d14b63cd802abc9cb120d598fb635bef642b227149ca2f1314d066013a0319"
+    },
+    {
+      "number": 5,
+      "file": "0005_confirmation_claim.sql",
+      "sha256": "24deb8e6261e2f95cfebc0dceff0feed5b67b868c6840c02f4036c804869d7ab"
+    },
+    {
+      "number": 6,
+      "file": "0006_connector_host.sql",
+      "sha256": "79268b9745b94aec3ebac04d76cb70b77f0059d2677e3f9927f12b37f17e15b3"
     }
   ]
 }

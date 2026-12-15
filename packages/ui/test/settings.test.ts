@@ -143,6 +143,7 @@ describe('Settings: the Overview and the section menu (09 P1-11)', () => {
       'Overview',
       'Backups',
       'Agent access',
+      'Approvals',
       'Notifications',
       'AI',
     ]);

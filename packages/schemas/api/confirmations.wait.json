@@ -122,13 +122,24 @@
               "description": "ID with the prefix act_ (03 §3)"
             },
             "payloadPreview": { "type": "string" },
-            "payloadHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "payloadHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256, lower-case hex"
+            },
+            "payload": {
+              "type": "object",
+              "propertyNames": { "type": "string" },
+              "additionalProperties": {}
+            },
             "status": {
               "type": "string",
               "enum": ["pending", "approved", "denied", "expired", "consumed"]
             },
             "decidedAt": { "$ref": "#/$defs/UtcTimestamp" },
-            "decisionNote": { "type": "string" }
+            "decisionNote": { "type": "string" },
+            "claimedAt": { "$ref": "#/$defs/UtcTimestamp" },
+            "claimedBy": { "$ref": "#/$defs/Actor" }
           },
           "required": [
             "id",

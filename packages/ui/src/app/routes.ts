@@ -1,8 +1,8 @@
 /**
- * The screens of 09 P1-11 and where a `commandcenter://` deep link opens (04 §4.3 rule 3).
- * Phase 1 has no Confirmations screen (owner decision Q3, 10 Nov 2026): a confirmation link
- * opens its inline prompt, on Home until the item, meeting or onboarding step that raised it
- * carries it.
+ * The screens of 09 P1-11 and P2-01, and where a `commandcenter://` deep link opens
+ * (04 §4.3 rule 3). From P2-01 a confirmation link opens the Confirmations screen (owner
+ * decision Q3, 10 Nov 2026); a link for a pending Tier H intent is caught by main first and
+ * brings its confirm window to the front instead (04 §4.3 rule 4, C-04-12).
  */
 import type { AppRoute, Route, ScreenName } from '@cc/ui-sdk/v1';
 
@@ -16,6 +16,7 @@ export const NAV: readonly { readonly screen: ScreenName; readonly label: string
   { screen: 'issues', label: 'Issues and risks' },
   { screen: 'meetings', label: 'Meetings' },
   { screen: 'scorecard', label: 'Scorecard' },
+  { screen: 'confirmations', label: 'Confirmations' },
   { screen: 'settings', label: 'Settings' },
 ];
 
@@ -29,7 +30,7 @@ export function routeOfLink(route: Route): AppRoute {
     case 'meeting':
       return { screen: 'meetings', ref: route.target };
     case 'confirmations':
-      return { screen: 'home', confirmation: route.target };
+      return { screen: 'confirmations', id: route.target };
     case 'requests':
       return { screen: 'home', request: route.target };
   }

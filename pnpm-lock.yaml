@@ -321,6 +321,9 @@ importers:
       '@cc/frameworks':
         specifier: workspace:*
         version: link:../frameworks
+      '@cc/policy':
+        specifier: workspace:*
+        version: link:../policy
       '@cc/rhythm':
         specifier: workspace:*
         version: link:../rhythm
@@ -330,6 +333,9 @@ importers:
       '@cc/store':
         specifier: workspace:*
         version: link:../store
+      ajv:
+        specifier: ^8.20.0
+        version: 8.20.0
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -348,7 +354,11 @@ importers:
 
   packages/orchestrator: {}
 
-  packages/policy: {}
+  packages/policy:
+    dependencies:
+      '@cc/schemas':
+        specifier: workspace:*
+        version: link:../schemas
 
   packages/registry-client: {}
 

@@ -51,6 +51,25 @@ export {
 } from './confirm-intents.js';
 export { confirmRules } from './confirm-previews.js';
 export {
+  approvalFromRow,
+  approveConfirmation,
+  confirmationFromRow,
+  confirmationNotPending,
+  claimConfirmation,
+  consumeConfirmation,
+  settleConfirmation,
+  createConfirmation,
+  DEFAULT_CONFIRMATION_TTL_MS,
+  denyConfirmation,
+  listConfirmations,
+  payloadChangedError,
+  payloadHashOfInput,
+  readConfirmation,
+  type ApproveConfirmationInput,
+  type ConfirmationListFilter,
+  type CreateConfirmationInput,
+} from './confirmations.js';
+export {
   actorOf,
   AUTH_METHODS,
   Dispatcher,
@@ -80,7 +99,10 @@ export {
   asCoreError,
   isCoreError,
 } from './errors.js';
+export { registerApprovalHandlers } from './handlers/approvals.js';
 export { registerBackupHandlers } from './handlers/backups.js';
+export { registerConfirmationHandlers, WAIT_POLL_MS } from './handlers/confirmations.js';
+export { registerConnectorHandlers } from './handlers/connectors.js';
 export { registerItemHandlers, toDomainEvidence } from './handlers/items.js';
 export { registerReadHandlers } from './handlers/reads.js';
 export { periodStart, registerWriteHandlers } from './handlers/writes.js';
@@ -97,6 +119,16 @@ export {
 } from './human-only.js';
 export { newId, ulid } from './ids.js';
 export { silentLogger, stderrLogger, type Logger } from './logger.js';
+export {
+  PolicyEngine,
+  type ConnectorActionExecutor,
+  type ConnectorCatalog,
+  type ConnectorExecution,
+  type ConnectorInvocation,
+  type InvokeParams,
+  type InvokeResult,
+  type PolicyEngineOptions,
+} from './policy.js';
 export {
   CLI_DEFAULT,
   CLI_DEFAULT_SCOPES,

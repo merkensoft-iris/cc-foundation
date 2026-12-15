@@ -39,6 +39,7 @@ export type ConnectorActionsResult = ResultOf<typeof methods.connectorsActions>;
 export type ConnectorInvokeResult = ResultOf<typeof methods.connectorsInvoke>;
 export type ConfirmationResult = ResultOf<typeof methods.confirmationsGet>;
 export type ConfirmationWaitResult = ResultOf<typeof methods.confirmationsWait>;
+export type ConfirmationListResult = ResultOf<typeof methods.confirmationsList>;
 export type WorkstreamsListResult = ResultOf<typeof methods.workstreamsList>;
 export type WorkstreamResult = ResultOf<typeof methods.workstreamsGet>;
 

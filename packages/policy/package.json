@@ -15,5 +15,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cc/schemas": "workspace:*"
   }
 }

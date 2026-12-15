@@ -5,14 +5,16 @@
  *
  * The types are those of 03 §5, plus AgentPrincipal (07 §5), the identity of every local API
  * connection, FrameworkInstance (01 §4, added by P1-06), MeetingSeries and MeetingInstance
- * (02 §3, added by P1-07), and Onboarding (01 §3, §9.1, added by P1-12). Records specified in
- * other documents (connector installs and bindings, browser sessions, confirmations, standing
- * approvals, development requests, backup runs) are added by the build steps that own them.
+ * (02 §3, added by P1-07), Onboarding (01 §3, §9.1, added by P1-12), and ConfirmationRequest
+ * and StandingApproval (04 §7.3 and §7.4, added by P2-01). Records specified in other
+ * documents (connector installs and bindings, browser sessions, development requests, backup
+ * runs) are added by the build steps that own them.
  */
 import { z } from 'zod';
 
 import { ActionItem } from './action-item.js';
 import { AgentPrincipal } from './agent-principal.js';
+import { ConfirmationRequest, StandingApproval } from './confirmation.js';
 import { Decision } from './decision.js';
 import { DomainEvent } from './event.js';
 import { Evidence } from './evidence.js';
@@ -118,6 +120,20 @@ export const recordTypes: readonly RecordType[] = [
     spec: '01 §3, §9.1',
     source: `${SRC}/onboarding.ts`,
     schema: Onboarding,
+  },
+  {
+    type: 'confirmation_request',
+    major: 1,
+    spec: '04 §7.3',
+    source: `${SRC}/confirmation.ts`,
+    schema: ConfirmationRequest,
+  },
+  {
+    type: 'standing_approval',
+    major: 1,
+    spec: '04 §7.4',
+    source: `${SRC}/confirmation.ts`,
+    schema: StandingApproval,
   },
 ];
 

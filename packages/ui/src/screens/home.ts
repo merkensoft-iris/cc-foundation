@@ -1,11 +1,7 @@
 /**
  * Home (07 §4.3, 09 P1-11): today's meetings, what needs the user, the most urgent items, and
  * "Last good backup" with the backup state (04 §9.1 rule 8, P1-17); `warning` and `failing`
- * are listed under Needs you.
- *
- * A `commandcenter://confirmations/<id>` link opens here, with its inline prompt (owner
- * decision Q3, 10 Nov 2026): phase 1 has no Confirmations screen, and until the confirmations
- * of P1-13 and P2-01 exist the prompt says where a pending confirmation is decided.
+ * are listed under Needs you. Pending confirmations open the Confirmations screen (P2-01).
  */
 import type { HomeResult } from '../app/api.js';
 import type { AppRoute } from '../app/routes.js';
@@ -38,7 +34,12 @@ function attention(home: HomeResult, ui: Ui): VNode {
       test: 'attention-review',
       open: () => ui.go({ screen: 'items', tab: 'review' }),
     },
-    { label: 'Confirmations pending', count: a.confirmationsPending, test: 'attention-confirm' },
+    {
+      label: 'Confirmations pending',
+      count: a.confirmationsPending,
+      test: 'attention-confirm',
+      open: () => ui.go({ screen: 'confirmations' }),
+    },
     {
       label: 'Browser sessions needing you',
       count: a.sessionsNeedingYou,
@@ -72,35 +73,19 @@ function attention(home: HomeResult, ui: Ui): VNode {
   );
 }
 
-/** The inline prompt a confirmation or request link opens (owner decision Q3). */
+/** The inline prompt a development-request link opens until phase 6 (owner decision Q3). */
 function prompt(route: AppRoute): VNode | null {
-  if (route.screen !== 'home') return null;
-  if (route.confirmation !== undefined) {
-    return h(
-      'div',
-      { class: 'prompt', role: 'alert', test: 'confirmation-prompt' },
-      h('strong', null, `Confirmation ${route.confirmation}`),
-      h(
-        'p',
-        null,
-        'Confirmations are decided inline, on the item, meeting or onboarding step that raised them. ',
-        'This one is not waiting here. The Confirmations screen arrives in phase 2.',
-      ),
-    );
-  }
-  if (route.request !== undefined) {
-    return h(
-      'div',
-      { class: 'prompt', role: 'alert', test: 'request-prompt' },
-      h('strong', null, `Development request ${route.request}`),
-      h(
-        'p',
-        null,
-        'Development requests are reviewed on their own screen, which arrives in phase 6.',
-      ),
-    );
-  }
-  return null;
+  if (route.screen !== 'home' || route.request === undefined) return null;
+  return h(
+    'div',
+    { class: 'prompt', role: 'alert', test: 'request-prompt' },
+    h('strong', null, `Development request ${route.request}`),
+    h(
+      'p',
+      null,
+      'Development requests are reviewed on their own screen, which arrives in phase 6.',
+    ),
+  );
 }
 
 export const homeScreen: Screen<HomeState> = {

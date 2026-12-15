@@ -21,6 +21,7 @@ import {
   type ActionItem,
   type Actor,
   type AgentPrincipal,
+  type ConfirmationRequest,
   type Decision,
   type DomainEvent,
   type Evidence,
@@ -36,6 +37,7 @@ import {
   type RecordType,
   type Risk,
   type Run,
+  type StandingApproval,
   type Workspace,
   type Workstream,
 } from '@cc/schemas';
@@ -67,6 +69,21 @@ export type VerificationRow = VerificationRecord & {
 /** Record types whose schema has no `version`; the store owns the column (03 §12 point 3). */
 type Versioned<T> = T & { readonly version: number };
 
+/** A confirmation request with the store's audit envelope (04 §7.3, migration 0004). */
+export type ConfirmationRow = ConfirmationRequest & {
+  readonly createdBy: Actor;
+  readonly updatedAt: string;
+  readonly updatedBy: Actor;
+  readonly version: number;
+};
+
+/** A standing approval with the store's audit envelope (04 §7.4, migration 0004). */
+export type StandingApprovalRow = StandingApproval & {
+  readonly updatedAt: string;
+  readonly updatedBy: Actor;
+  readonly version: number;
+};
+
 /** Every table of 03 §12 point 2 with the record it stores. */
 export interface StoreRecords {
   readonly workspace: Workspace;
@@ -92,8 +109,8 @@ export interface StoreRecords {
   readonly connector_cursors: UnspecifiedRecord;
   readonly connector_idempotency: UnspecifiedRecord;
   readonly browser_sessions: UnspecifiedRecord;
-  readonly confirmations: UnspecifiedRecord;
-  readonly standing_approvals: UnspecifiedRecord;
+  readonly confirmations: ConfirmationRow;
+  readonly standing_approvals: StandingApprovalRow;
   readonly agent_principals: AgentPrincipal;
   readonly development_requests: UnspecifiedRecord;
   readonly backup_runs: UnspecifiedRecord;
@@ -637,8 +654,55 @@ export const tableSpecs: readonly TableSpec[] = [
     'idempotent invocation outputs; the host validates them against the action schema (05 §10.2 rule 3)',
   ),
   unspecified('browser_sessions', 'P2 browser host (04 §5.6)'),
-  unspecified('confirmations', 'P2-01 Policy Engine and confirmations (04 §7.3)'),
-  unspecified('standing_approvals', 'P2 policy engine (04 §7.4)'),
+  {
+    // 04 §7.3 (P2-01, migrations 0004 and 0005): payload-bound confirmation requests.
+    table: 'confirmations',
+    primaryKey: ['id'],
+    schema: record('confirmation_request'),
+    managedFields: ['createdBy', 'updatedAt', 'updatedBy', 'version'],
+    columns: [
+      { column: 'id', field: 'id', kind: 'text' },
+      { column: 'expires_at', field: 'expiresAt', kind: 'text' },
+      { column: 'requested_by', field: 'requestedBy', kind: 'json' },
+      { column: 'subject', field: 'subject', kind: 'json' },
+      { column: 'action_item_id', field: 'actionItemId', kind: 'text', optional: true },
+      { column: 'payload_preview', field: 'payloadPreview', kind: 'text' },
+      { column: 'payload', field: 'payload', kind: 'json', optional: true },
+      { column: 'payload_hash', field: 'payloadHash', kind: 'text' },
+      { column: 'status', field: 'status', kind: 'text' },
+      { column: 'decided_at', field: 'decidedAt', kind: 'text', optional: true },
+      { column: 'decision_note', field: 'decisionNote', kind: 'text', optional: true },
+      { column: 'created_at', field: 'createdAt', kind: 'text' },
+      { column: 'created_by', field: 'createdBy', kind: 'json' },
+      { column: 'updated_at', field: 'updatedAt', kind: 'text' },
+      { column: 'updated_by', field: 'updatedBy', kind: 'json' },
+      { column: 'version', field: 'version', kind: 'integer' },
+      // Migration 0005: the single-use run claim (04 §7.3 rule 6).
+      { column: 'claimed_at', field: 'claimedAt', kind: 'text', optional: true },
+      { column: 'claimed_by', field: 'claimedBy', kind: 'json', optional: true },
+    ],
+  },
+  {
+    // 04 §7.4 (P2-01, migration 0004): standing approvals and pre-approved payload hashes.
+    table: 'standing_approvals',
+    primaryKey: ['id'],
+    schema: record('standing_approval'),
+    managedFields: ['updatedAt', 'updatedBy', 'version'],
+    columns: [
+      { column: 'id', field: 'id', kind: 'text' },
+      { column: 'binding_id', field: 'bindingId', kind: 'text' },
+      { column: 'action', field: 'action', kind: 'text' },
+      { column: 'risk', field: 'risk', kind: 'text' },
+      { column: 'constraints', field: 'constraints', kind: 'json' },
+      { column: 'payload_hashes', field: 'payloadHashes', kind: 'json', optional: true },
+      { column: 'expires_at', field: 'expiresAt', kind: 'text' },
+      { column: 'created_at', field: 'createdAt', kind: 'text' },
+      { column: 'created_by', field: 'createdBy', kind: 'json' },
+      { column: 'updated_at', field: 'updatedAt', kind: 'text' },
+      { column: 'updated_by', field: 'updatedBy', kind: 'json' },
+      { column: 'version', field: 'version', kind: 'integer' },
+    ],
+  },
   {
     table: 'agent_principals',
     primaryKey: ['id'],

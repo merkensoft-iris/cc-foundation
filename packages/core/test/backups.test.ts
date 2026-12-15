@@ -435,14 +435,15 @@ describe('04 §9.1 rule 1: a backup before every migration', { timeout: SLOW_MS 
     const profile = createProfileDir();
     const migrations = createProfileDir();
     try {
-      // Every migration but the newest, so the newest is the one pending.
-      const names = fs
+      const all = fs
         .readdirSync(MIGRATIONS_DIR)
         .filter((file) => file.endsWith('.sql'))
         .sort();
-      const latest = names.length;
-      for (const name of names.slice(0, -1)) {
-        fs.copyFileSync(path.join(MIGRATIONS_DIR, name), path.join(migrations.path, name));
+      const latest = all.at(-1)!;
+      for (const name of all) {
+        if (name !== latest) {
+          fs.copyFileSync(path.join(MIGRATIONS_DIR, name), path.join(migrations.path, name));
+        }
       }
       openStore({ userDataDir: profile.path, migrationsDir: migrations.path, env: {} }).close();
       expect(pendingMigrations(profile.path)).toBe(1);
@@ -451,7 +452,7 @@ describe('04 §9.1 rule 1: a backup before every migration', { timeout: SLOW_MS 
       const clock = handClock('2026-11-18T04:00:00Z');
       const core = await startCore({ userData: profile.path, clock, env: {}, backupKeys: [key] });
       try {
-        expect(core.store.schemaVersion).toBe(latest);
+        expect(core.store.schemaVersion).toBe(all.length);
         const [record] = core.backups.list().backups;
         expect(record).toMatchObject({ trigger: 'pre_migration', local: { ok: true } });
         const out = createProfileDir();
@@ -460,7 +461,7 @@ describe('04 §9.1 rule 1: a backup before every migration', { timeout: SLOW_MS 
           await extractArchive(archive, [key], out.path);
           expect(inspectSnapshot(path.join(out.path, 'workspace.db'))).toMatchObject({
             integrity: 'ok',
-            schemaVersion: latest - 1,
+            schemaVersion: all.length - 1,
           });
         } finally {
           out.cleanup();

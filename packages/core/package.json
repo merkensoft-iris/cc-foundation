@@ -32,9 +32,11 @@
     "@cc/connector-host": "workspace:*",
     "@cc/domain": "workspace:*",
     "@cc/frameworks": "workspace:*",
+    "@cc/policy": "workspace:*",
     "@cc/rhythm": "workspace:*",
     "@cc/schemas": "workspace:*",
     "@cc/store": "workspace:*",
+    "ajv": "^8.20.0",
     "zod": "^4.6.7"
   }
 }

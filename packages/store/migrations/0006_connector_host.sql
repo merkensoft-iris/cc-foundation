@@ -1,4 +1,4 @@
--- 0004_connector_host: the tables of the Connector Host (P2-02, 05 §10-11): the records a
+-- 0006_connector_host: the tables of the Connector Host (P2-02, 05 §10-11): the records a
 -- connector run emits (deduplicated by (binding, type, externalId), 05 §11 rule 2), the
 -- per-binding cursor and scratch space (64 KB per binding, capped by the host, 05 §6), and
 -- the 30-day idempotent-invocation table (05 §10.2 rule 3).

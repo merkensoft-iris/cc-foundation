@@ -292,7 +292,7 @@ Decision (board review, 6 Nov 2026): do not adopt LangChain, and do not adopt La
 
 1. Human-only operation (§4.3) and actor is not `user`: **deny** `E_HUMAN_REQUIRED`.
 2. Agent actor lacks the scope: **deny** `E_FORBIDDEN`.
-3. Agent actor's workstream filter excludes the target: **deny** `E_FORBIDDEN`.
+3. Agent actor's workstream filter or `sensitiveAccess` excludes the binding's workstreams or a named target workstream or action item, or a named workstream is not served by the binding: **deny** `E_FORBIDDEN` ([07 §5](07-agent-friendly-design.md#5-agent-principals-and-scopes)). A named workstream is checked together with the binding's workstreams, never instead of them; a hidden or sensitive action item is `E_NOT_FOUND`, as in the read API.
 4. The connector action is missing from the installed manifest, or needs an OAuth scope the binding was not granted: **deny** `E_PERMISSION`.
 5. Rate limit or budget exceeded: **deny** `E_RATE_LIMIT` with a retry time.
 6. Risk class:
@@ -302,7 +302,7 @@ Decision (board review, 6 Nov 2026): do not adopt LangChain, and do not adopt La
    - `destructive`: **confirm**, with a typed reason. Standing approval is never possible, except deleting CC-owned calendar events inside the calendar standing approval (02 §9.2).
    - `credential`: **confirm**, and only inside a discovery run ([06](06-connector-discovery.md)). Elsewhere **deny**.
    - `financial`: **deny**.
-7. A step with `confirmation: 'always'` turns any `allow` above into **confirm**.
+7. A step with `confirmation: 'always'` turns any `allow` above into **confirm**. The engine reads the step from the action item the invoke names (`actionItemId`); an invoke that names no action item gets the binding and manifest settings only.
 
 Every non-`read` evaluation is recorded as a domain event (`policy.evaluated`) with the result.
 
@@ -324,7 +324,10 @@ interface ConfirmationRequest {
   actionItemId?: ActionItemId;
   payloadPreview: string;                // exact human-readable preview: full text, recipients, URLs, counts
   payloadHash: string;                   // sha256 of the canonical JSON payload
+  payload?: Record<string, unknown>;     // the canonical JSON payload behind payloadHash, stored so approval runs exactly what was hashed and the app can edit it
   status: 'pending' | 'approved' | 'denied' | 'expired' | 'consumed';
+  claimedAt?: UtcTimestamp;              // the single-use run claim of rule 6, set while an approved request runs
+  claimedBy?: Actor;
   decidedAt?: UtcTimestamp;
   decisionNote?: string;
 }
@@ -333,9 +336,11 @@ interface ConfirmationRequest {
 Rules:
 
 1. Approve, deny or edit happens only in the app (human-only): in phase 1 in the inline prompt, from P2 also on the Confirmations screen (§4.3 rule 3, owner decision Q3, 10 Nov 2026). The UI may show the request, but the approving click for a request that is Tier H (§4.3 rule 4) is in the confirm window ([ADR 0008](../adr/0008-engine-owned-ui.md)). Editing changes the payload, and therefore the hash. The edited payload is what gets approved and executed.
-2. An approval is single-use and bound to `payloadHash`. If execution would use any other payload, it is refused (`E_PAYLOAD_CHANGED`).
+2. An approval is single-use and bound to `payloadHash`. If execution would use any other payload, it is refused (`E_PAYLOAD_CHANGED`) and a new request is created; the old approval stays valid for the payload it was made for. A request names its requester: only that principal (or the user) may wait on it or run it by `confirmationId` (`E_FORBIDDEN`).
 3. Requests are idempotent: repeating the same operation with the same payload returns the same pending request.
 4. CLI and MCP callers get `status: pending_confirmation` with the request ID and a deep link. They can wait with `cc-axi confirmations wait <id> --timeout <s>` ([07](07-agent-friendly-design.md)).
+5. `confirmations.list`, `confirmations.get` and `confirmations.wait` apply the caller's workstream filter and `sensitiveAccess` to the binding's workstreams, the calendar series or the linked action item; a request the caller may not see is `E_NOT_FOUND` ([07 §5](07-agent-friendly-design.md#5-agent-principals-and-scopes)).
+6. An approval is consumed once, after its run succeeds. A runner first claims it, setting `claimedAt` and `claimedBy` on the `approved` request in one version-checked write (migration 0005); only one runner can win that claim, and any other gets `E_CONFLICT` (a caller waiting with `waitSeconds` keeps waiting while the claim is held). The run then sets the request `consumed`, or clears the claim if the run fails or no Connector Host can run it, so the human's approval is not lost. A claim left by a crashed process is not run again automatically. An unnamed invoke uses only an approval for the same `payloadHash` and requester, never one made for another payload. If the action's manifest risk changes after approval, the old approval is refused (`E_CONFLICT`) and the action must be invoked again at its current risk.
 
 ### 7.4 Standing approvals and pre-approved payloads
 
@@ -346,7 +351,7 @@ interface StandingApproval {
   action: string;
   risk: 'write_external' | 'send_publish' | 'destructive';
   constraints: {
-    ccOwnedOnly?: boolean;               // calendar: events whose cc_ws matches
+    ccOwnedOnly?: boolean;               // calendar: CC-created events only (rule 1)
     calendarId?: string;
     noAttendees?: boolean;
     maxPerDay?: number;
@@ -362,11 +367,11 @@ interface StandingApproval {
 }
 ```
 
-1. `write_external` standing approvals are scope-based, for example the calendar approval of 02 §9.2.
+1. `write_external` standing approvals are scope-based, for example the calendar approval of 02 §9.2. **Calendar ownership (`ccOwnedOnly`) is never asserted by the caller:** the Policy Engine checks its own `meeting_instances` and `meeting_series.calendars` records — an `upsert_event` must name a materialised `ccInstanceId` and `ccSeriesId` routed to `(bindingId, calendarId)` with `ccWorkspaceHash` equal to the SHA-256 of the workspace ID, and a `delete_event` must name such a `ccInstanceId` or an `eventId` CC already recorded on that instance; an `eventId` named alongside a `ccInstanceId` must be one CC recorded on that instance. The calendar connector also verifies `extendedProperties.private.cc_ws === sha256(workspaceId)` on the fetched event before writing or deleting ([ADR 0010](../adr/0010-google-calendar-round-trip.md), C-02-01). Caller flags such as `ccOwned` or a raw workspace ID never match. Under `ccOwnedOnly` the input may use only the `CalendarProvider` keys of [02 §9.3](02-rhythm-and-calendar.md) (`upsert_event`: the `CalendarEventInput` fields, plus `attendees` and a recorded `eventId`; `delete_event`: `calendarId`, `ccInstanceId`, a recorded `eventId` and `ifMatch`); any other key, such as `id` or a nested `event`, never matches.
 2. `send_publish` is pre-approved only by exact payload hash, with the one exception of rule 5. Approving three LinkedIn drafts in a content review creates one approval holding their three text hashes, valid until each scheduled time plus 1 hour. Publishing any other text needs a new confirmation.
-3. `destructive` standing approval is allowed only for deleting CC-owned calendar events (02 §9.2). `credential` and `financial` never get standing approvals.
-4. The user can list and revoke standing approvals in Settings at any time.
-5. **Ticket-run standing approval.** The scheduled ticket run ([06 §11.2](06-connector-discovery.md#112-ticket-run)) files issues in the user's own engine repository, which is `send_publish` for the `github` connector's `create_issue`. It is the one scope-based `send_publish` approval: action `create_issue` on the `github` binding whose token is limited to that repository, with constraints `repo`, `labels: ["cc:request"]`, `issueTemplate: "connector-request"` and `maxPerDay`. Granting it is human-only (§4.3). It never covers adding or removing labels, so it can never apply `cc:approved` or `cc:rejected` ([06](06-connector-discovery.md) C-06-11).
+3. `destructive` standing approval is allowed only for deleting CC-owned calendar events (02 §9.2, rule 1 above). `credential` and `financial` never get standing approvals.
+4. The user can list and revoke standing approvals in Settings → Approvals at any time (`approvals.list`, `approvals.revoke`; granting one with `approvals.grant` is Tier H, §4.3 rule 4). `approvals.list` filters by the caller's workstream visibility, and `approvals.grant` refuses an action missing from the installed manifest or a risk class other than the manifest's.
+5. **Ticket-run standing approval.** The scheduled ticket run ([06 §11.2](06-connector-discovery.md#112-ticket-run)) files issues in the user's own engine repository, which is `send_publish` for the `github` connector's `create_issue`. It is the one scope-based `send_publish` approval: action `create_issue` on the `github` binding whose token is limited to that repository, with constraints `repo`, `labels: ["cc:request"]`, `issueTemplate: "connector-request"` and `maxPerDay`. Granting it is human-only (§4.3). It never covers adding or removing labels, so it can never apply `cc:approved` or `cc:rejected` ([06](06-connector-discovery.md) C-06-11). Every invoke validates `input` against the action's `inputSchema` before evaluation ([05 §10.1](05-connectors.md#101-invoke-flow)), and each constrained field has one canonical key (`calendarId`, `repo`, `issueTemplate`, `attendees`, `destination`): alias keys (`repository`, `template`) or a nested `event` object repeating a constrained key never match.
 6. **Backup uploads** to a Google Drive or S3 destination (§9.1) are `write_external` under a scope-based approval created when the user sets the destination, limited to that destination's folder or prefix.
 
 ## 8. MCP server

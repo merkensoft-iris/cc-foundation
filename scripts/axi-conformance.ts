@@ -70,6 +70,8 @@ interface Case {
   /** Running it again changes nothing: the output is `status: no-op`. */
   readonly repeatNoop?: boolean;
   readonly principal?: string;
+  /** A pending confirmation view carries its deep-link help line (07 §4.4). */
+  readonly pendingHelp?: boolean;
   /** The working directory; the script's own by default. */
   readonly cwd?: string;
   /** Variables added to the test environment. */
@@ -166,6 +168,20 @@ export const CASES: Readonly<Record<string, Case>> = {
   'goals list': { run: ['goals', 'list'], empty: ['goals', 'list'], total },
   'workstreams list': { run: ['workstreams', 'list'], total },
   'workstreams view': { run: ['workstreams', 'view', 'alderwick'] },
+  'connectors actions': { run: ['connectors', 'actions'], empty: ['connectors', 'actions'], total },
+  'connectors invoke': {
+    run: ['connectors', 'invoke', 'gmail-alderwick', 'send_draft', '--input', '{"draftId":"d-1"}'],
+    principal: 'connector-runner',
+  },
+  'confirmations list': { run: ['confirmations', 'list'], empty: ['confirmations', 'list'], total },
+  'confirmations view': {
+    run: ['confirmations', 'view', 'cfm_01KA0000000000000000000000'],
+    pendingHelp: true,
+  },
+  'confirmations wait': {
+    run: ['confirmations', 'wait', 'cfm_01KA0000000000000000000000', '--timeout', '1'],
+    pendingHelp: true,
+  },
   'onboarding status': { run: ['onboarding', 'status'] },
   'onboarding recommend': { run: ['onboarding', 'recommend', '--file', SAMPLE_PROFILE] },
   'onboarding apply': { run: ['onboarding', 'apply', '--file', SAMPLE_PROFILE, '--dry-run'] },
@@ -417,15 +433,24 @@ async function commandChecks(
     });
   }
   if (command.kind === 'view') {
-    await checks.check('AC-07-01', name('detail view has no help when nothing was cut'), () =>
-      output['help'] === undefined ? true : `help: ${JSON.stringify(output['help'])}`,
-    );
+    await checks.check('AC-07-01', name('detail view has no help when nothing was cut'), () => {
+      if (output['help'] === undefined) return true;
+      const confirmation = output['confirmation'] as { status?: string } | undefined;
+      if (spec.pendingHelp === true && confirmation?.status === 'pending') return true;
+      return `help: ${JSON.stringify(output['help'])}`;
+    });
   }
   if (command.kind === 'mutation') {
-    await checks.check('AC-07-01', name('prints status ok or no-op'), () =>
-      output['status'] === 'ok' || output['status'] === 'no-op'
-        ? true
-        : `status: ${String(output['status'])}`,
+    await checks.check(
+      'AC-07-01',
+      name('prints status ok, no-op or pending_confirmation (07 §4.4)'),
+      () => {
+        const nested = (output['invoke'] as { status?: string } | undefined)?.status;
+        const status = nested ?? (output['status'] as string | undefined);
+        return status === 'ok' || status === 'no-op' || status === 'pending_confirmation'
+          ? true
+          : `status: ${String(status)}`;
+      },
     );
     if (spec.repeatNoop === true) {
       await checks.check('AC-07-01', name('repeat is a no-op, exit 0'), async () => {
@@ -622,8 +647,42 @@ export async function runConformance(options: {
   const base = process.platform === 'win32' ? tmpdir() : '/tmp';
   const reference = mkdtempSync(join(base, 'cc-test-'));
   const empty = mkdtempSync(join(base, 'cc-test-'));
-  const core = await startTestCore({ profileDir: reference });
+  const core = await startTestCore({ profileDir: reference, connectors: true });
   const emptyCore = await startTestCore({ profileDir: empty, data: emptyData() });
+  await core.core.principals.create(
+    { kind: 'user' },
+    {
+      name: 'connector-runner',
+      kind: 'cli',
+      scopes: ['read', 'connectors:read', 'connectors:invoke'],
+    },
+  );
+  // A synthetic pending confirmation for `confirmations list | view | wait` (04 §7.3).
+  core.core.store.command({ actor: { kind: 'user' } }, (tx) => {
+    tx.insert('confirmations', {
+      id: 'cfm_01KA0000000000000000000000',
+      createdAt: '2026-11-13T03:00:00Z',
+      expiresAt: '2026-11-14T03:00:00Z',
+      requestedBy: { kind: 'user' },
+      subject: {
+        kind: 'connector_action',
+        bindingId: 'bnd_gmail_ald',
+        action: 'send_draft',
+        risk: 'send_publish',
+      },
+      payloadPreview: 'To: lead@example.invalid\nSubject: Revised proposal',
+      payloadHash: 'a'.repeat(64),
+      status: 'pending',
+      createdBy: { kind: 'user' },
+      updatedAt: '2026-11-13T03:00:00Z',
+      updatedBy: { kind: 'user' },
+      version: 1,
+    });
+    tx.event({
+      type: 'confirmation.requested',
+      entity: { kind: 'confirmation', id: 'cfm_01KA0000000000000000000000' },
+    });
+  });
   mkdirSync(SETUP_DIR, { recursive: true });
   try {
     await suiteChecks(checks, reference);

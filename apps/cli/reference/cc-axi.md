@@ -499,6 +499,125 @@ cc-axi workstreams view alderwick
 cc-axi workstreams view quillmarsh --format json
 ```
 
+## `cc-axi connectors actions`
+
+List the actions of the installed connector bindings.
+
+```text
+cc-axi connectors actions [--binding <label>]
+```
+
+| Flag                | Meaning                             | Default |
+| ------------------- | ----------------------------------- | ------- |
+| `--binding <label>` | Only this binding label or bnd_ ID. |         |
+
+Local API: `connectors.actions`.
+
+Examples:
+
+```text
+cc-axi connectors actions
+cc-axi connectors actions --binding gmail-alderwick
+```
+
+## `cc-axi connectors invoke`
+
+Invoke a connector action through the Policy Engine.
+
+```text
+cc-axi connectors invoke <binding> <action> [--input '<json>'] [--wait <seconds>] [--confirmation <cfm-id>] [--reason "<text>"] [--workstream <slug>]
+```
+
+| Argument    | Meaning                      |
+| ----------- | ---------------------------- |
+| `<binding>` | The binding label or bnd_ ID |
+| `<action>`  | The action name              |
+
+| Flag                      | Meaning                                 | Default |
+| ------------------------- | --------------------------------------- | ------- |
+| `--input '<json>'`        | The action input, a JSON object.        |         |
+| `--wait <seconds>`        | Seconds to wait for the run (0 to 600). |         |
+| `--confirmation <cfm-id>` | An approved confirmation to consume.    |         |
+| `--reason "<text>"`       | Typed reason for a destructive action.  |         |
+| `--workstream <slug>`     | The target workstream.                  |         |
+
+Local API: `connectors.invoke`.
+
+Examples:
+
+```text
+cc-axi connectors invoke gmail-alderwick search_messages --input '{"query":"in:inbox"}'
+cc-axi connectors invoke gmail-alderwick send_draft --input '{"draftId":"d-1"}'
+```
+
+## `cc-axi confirmations list`
+
+List confirmation requests.
+
+```text
+cc-axi confirmations list [--status <status>] [--limit <n>]
+```
+
+| Flag                | Meaning                 | Default |
+| ------------------- | ----------------------- | ------- |
+| `--status <status>` | Only this status.       |         |
+| `--limit <n>`       | Maximum number of rows. | 50      |
+
+Local API: `confirmations.list`.
+
+Examples:
+
+```text
+cc-axi confirmations list
+cc-axi confirmations list --status pending
+```
+
+## `cc-axi confirmations view`
+
+Show a confirmation request.
+
+```text
+cc-axi confirmations view <id>
+```
+
+| Argument | Meaning |
+| -------- | ------- |
+| `<id>`   | cfm_ ID |
+
+Local API: `confirmations.get`.
+
+Examples:
+
+```text
+cc-axi confirmations view cfm_7q2
+cc-axi confirmations view cfm_7q2 --format json
+```
+
+## `cc-axi confirmations wait`
+
+Wait for the user to decide a confirmation request.
+
+```text
+cc-axi confirmations wait <id> --timeout <seconds>
+```
+
+| Argument | Meaning |
+| -------- | ------- |
+| `<id>`   | cfm_ ID |
+
+| Flag                  | Meaning                | Default |
+| --------------------- | ---------------------- | ------- |
+| `--timeout <seconds>` | At most 600. Required. |         |
+
+Local API: `confirmations.wait`.
+
+Examples:
+
+```text
+cc-axi confirmations wait cfm_7q2 --timeout 600
+cc-axi confirmations wait cfm_7q2 --timeout 60
+```
+
 ## `cc-axi onboarding status`
 
 Where onboarding stands: the steps answered, the next one, and the app-only answers.

@@ -10,19 +10,21 @@
  * The namespaces in `pendingNamespaces` return records specified outside 03 §5 (browser
  * sessions, development requests). Their methods are added here by the build steps named
  * there, with their record types. `connectors.*` and `confirmations.*` have the methods the
- * MCP tools of 07 §7 call (P1-13): `connectors.actions` and `connectors.invoke`, which find no
- * installed connector until P2-02, and `confirmations.get` and `confirmations.wait`; P2-01 and
- * P2-02 add the rest. `backups.*` (04 §9.1) has the two S1 answers of P1-12 (destination and
- * passphrase) and the status, history, run, restore test and restore of P1-17; running,
- * testing and restoring are human-only, like the S1 answers.
+ * MCP tools of 07 §7 call (P1-13) plus, from P2-01, the app's `confirmations.list`,
+ * `confirmations.approve` and `confirmations.deny` (04 §7.3), and `approvals.*` (04 §7.4).
+ * `backups.*` (04 §9.1) has the two S1 answers of P1-12 (destination and passphrase) and the
+ * status, history, run, restore test and restore of P1-17; running, testing and restoring are
+ * human-only, like the S1 answers.
  */
 import { z } from 'zod';
 
 import { ActionItem, ActionKind, Lifecycle } from '../records/action-item.js';
 import { AgentPrincipal, PrincipalName, Scope } from '../records/agent-principal.js';
 import {
+  ActionItemId,
   HumanRef,
   humanRef,
+  JsonObject,
   LocalDate,
   LocalTime,
   Health,
@@ -30,7 +32,15 @@ import {
   Sha256,
   UtcTimestamp,
 } from '../records/common.js';
-import { ConfirmationId, ConfirmationRequest, RiskClass } from '../records/confirmation.js';
+import {
+  ConfirmationId,
+  ConfirmationRequest,
+  ConfirmationStatus,
+  RiskClass,
+  StandingApproval,
+  StandingApprovalConstraints,
+  StandingApprovalId,
+} from '../records/confirmation.js';
 import { Decision, DecisionStatus } from '../records/decision.js';
 import { DomainEvent } from '../records/event.js';
 import { Evidence } from '../records/evidence.js';
@@ -1506,6 +1516,14 @@ export const connectorsInvoke = method({
     input: z.record(z.string(), z.unknown()).optional(),
     /** Seconds to wait for the run to finish; default 0. */
     waitSeconds: z.int().min(0).max(600).optional(),
+    /** An approved confirmation to consume; its payload hash must match `input` (04 §7.3 rule 2). */
+    confirmationId: ConfirmationId.optional(),
+    /** Typed reason for a `destructive` action (04 §7.2 rule 6). */
+    reason: z.string().min(1).optional(),
+    /** The target workstream, when the binding serves several. */
+    workstream: WorkstreamRef.optional(),
+    /** The action item whose step invokes the action (03 §8). */
+    actionItemId: ActionItemId.optional(),
   }),
   result: z.strictObject({
     binding: z.string().min(1),
@@ -1518,7 +1536,24 @@ export const connectorsInvoke = method({
   }),
 });
 
-// confirmations (04 §7.3; P1-13 serves get and wait, approve and deny stay in the app)
+// confirmations (04 §7.3; P1-13 served get and wait; P2-01 adds list, approve and deny)
+
+export const confirmationsList = method({
+  method: 'confirmations.list',
+  spec: '04 §4.1, 04 §7.3, 09 P2-01',
+  description: 'Lists confirmation requests, newest first, optionally filtered by status.',
+  scope: 'read',
+  humanOnly: false,
+  ui: true,
+  params: z.strictObject({
+    status: ConfirmationStatus.optional(),
+    limit: Limit.optional(),
+  }),
+  result: z.strictObject({
+    confirmations: z.array(ConfirmationRequest),
+    total: z.int().min(0),
+  }),
+});
 
 export const confirmationsGet = method({
   method: 'confirmations.get',
@@ -1529,6 +1564,38 @@ export const confirmationsGet = method({
   ui: true,
   params: z.strictObject({ id: ConfirmationId }),
   result: z.strictObject({ confirmation: ConfirmationRequest }),
+});
+
+export const confirmationsApprove = method({
+  method: 'confirmations.approve',
+  spec: '04 §4.3, 04 §7.3 rules 1 and 2, 09 P2-01, AC-04-05',
+  description:
+    'Approves a confirmation as the user, optionally with an edited payload; write_external and above are confirmed in the app shell.',
+  humanOnly: true,
+  ui: true,
+  params: z.strictObject({
+    id: ConfirmationId,
+    /** The hash the user reviewed; a mismatch fails E_PAYLOAD_CHANGED (AC-04-05). */
+    payloadHash: Sha256.optional(),
+    /** The edited payload (04 §7.3 rule 1): its hash is computed and approved instead. */
+    editedPayload: JsonObject.optional(),
+    /** Required for a destructive action (04 §7.2 rule 6). */
+    decisionNote: z.string().min(1).optional(),
+  }),
+  result: z.strictObject({ status: MutationStatus, confirmation: ConfirmationRequest }),
+});
+
+export const confirmationsDeny = method({
+  method: 'confirmations.deny',
+  spec: '04 §4.3, 04 §7.3 rule 1, 09 P2-01',
+  description: 'Denies a pending confirmation request as the user.',
+  humanOnly: true,
+  ui: true,
+  params: z.strictObject({
+    id: ConfirmationId,
+    decisionNote: z.string().min(1).optional(),
+  }),
+  result: z.strictObject({ status: MutationStatus, confirmation: ConfirmationRequest }),
 });
 
 export const confirmationsWait = method({
@@ -1543,6 +1610,51 @@ export const confirmationsWait = method({
     timeoutSeconds: z.int().min(1).max(600),
   }),
   result: z.strictObject({ confirmation: ConfirmationRequest, timedOut: z.boolean() }),
+});
+
+// standing approvals (04 §7.4; Settings → Approvals, 09 P2-01)
+
+export const approvalsList = method({
+  method: 'approvals.list',
+  spec: '04 §4.1, 04 §7.4 rule 4, 09 P2-01',
+  description: 'Lists the standing approvals, newest first.',
+  scope: 'read',
+  humanOnly: false,
+  ui: true,
+  params: z.strictObject({
+    /** A binding label or bnd_ ID. */
+    binding: z.string().min(1).optional(),
+    limit: Limit.optional(),
+  }),
+  result: z.strictObject({ approvals: z.array(StandingApproval), total: z.int().min(0) }),
+});
+
+export const approvalsGrant = method({
+  method: 'approvals.grant',
+  spec: '04 §4.3, 04 §7.4, 09 P2-01',
+  description:
+    'Grants a standing approval as the user (scope-based for write_external, exact payload hashes or the ticket run for send_publish, CC-owned calendar deletes for destructive).',
+  humanOnly: true,
+  ui: true,
+  params: z.strictObject({
+    binding: z.string().min(1),
+    action: z.string().min(1),
+    risk: z.enum(['write_external', 'send_publish', 'destructive']),
+    constraints: StandingApprovalConstraints,
+    payloadHashes: z.array(Sha256).min(1).optional(),
+    expiresAt: UtcTimestamp,
+  }),
+  result: z.strictObject({ status: MutationStatus, approval: StandingApproval }),
+});
+
+export const approvalsRevoke = method({
+  method: 'approvals.revoke',
+  spec: '04 §4.3, 04 §7.4 rule 4, 09 P2-01',
+  description: 'Revokes a standing approval as the user.',
+  humanOnly: true,
+  ui: true,
+  params: z.strictObject({ id: StandingApprovalId }),
+  result: z.strictObject({ status: MutationStatus }),
 });
 
 // backups: the S1 answers (P1-12), then status, history, run, restore test and restore (P1-17)
@@ -1698,8 +1810,14 @@ export const apiMethods: readonly ApiMethod[] = [
   onboardingExport,
   connectorsActions,
   connectorsInvoke,
+  confirmationsList,
   confirmationsGet,
+  confirmationsApprove,
+  confirmationsDeny,
   confirmationsWait,
+  approvalsList,
+  approvalsGrant,
+  approvalsRevoke,
   backupsDestination,
   backupsPassphrase,
   backupsStatus,
