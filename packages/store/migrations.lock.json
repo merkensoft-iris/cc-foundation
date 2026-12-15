@@ -15,6 +15,11 @@
       "number": 3,
       "file": "0003_onboarding.sql",
       "sha256": "4b698df16285fc5dc26a27405b091dd8af83ad2ae7c74c2d1a07509b2fec9bea"
+    },
+    {
+      "number": 4,
+      "file": "0004_policy_engine.sql",
+      "sha256": "b1d14b63cd802abc9cb120d598fb635bef642b227149ca2f1314d066013a0319"
     }
   ]
 }

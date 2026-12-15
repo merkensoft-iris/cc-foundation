@@ -1,19 +1,18 @@
 /**
- * Connector actions and confirmations for the MCP relay (07 §7): `cc_connector_actions`,
- * `cc_connector_invoke` and `cc_confirmation_status`. They follow the `cc-axi connectors
- * actions | invoke` and `cc-axi confirmations view | wait` lines of 07 §4.2 and the output of
- * 07 §4.3, but those CLI commands arrive with the connector platform (P2), so only the relay
- * runs these handlers (apps/cli/src/mcp/routes.ts).
+ * Connector actions and confirmations (07 §4.2, 07 §7): `cc-axi connectors actions | invoke`
+ * and `cc-axi confirmations list | view | wait`, which the MCP tools `cc_connector_actions`,
+ * `cc_connector_invoke` and `cc_confirmation_status` also run (C-07-03).
  *
- * Until P2-02 no connector is installed: the actions list is the definitive empty message,
- * and an invoke is `E_NOT_FOUND` from the core. No handler here approves or denies anything:
- * that is human-only (04 §4.3).
+ * No handler here approves or denies anything: that is human-only (04 §4.3, AC-04-04), so
+ * `cc-axi confirmations approve` does not exist and the MCP relay refuses `cc_approve*` with
+ * `E_HUMAN_REQUIRED` and the deep link.
  */
 import { positiveInt, single } from '../args.js';
 import { usageError } from '../errors.js';
 import { countLine, table, truncate, type Output } from '../render.js';
 import {
   defined,
+  type ConfirmationListResult,
   type ConfirmationResult,
   type ConfirmationWaitResult,
   type ConnectorActionsResult,
@@ -24,6 +23,14 @@ import {
 /** The deep link of a confirmation (04 §4.3 rule 3). */
 export function confirmationLink(id: string): string {
   return `commandcenter://confirmations/${id}`;
+}
+
+/** Checks a `cfm_` ID before any API call. */
+function confirmationId(value: string): string {
+  if (/^cfm_[A-Za-z0-9_]+$/.test(value)) return value;
+  throw usageError(`invalid confirmation ID "${value}"`, [
+    'Confirmation IDs look like cfm_...; run `cc-axi confirmations list` to find one',
+  ]);
 }
 
 export const connectorsActions: Handler = async (parsed, session) => {
@@ -74,10 +81,42 @@ export const connectorsInvoke: Handler = async (parsed, session) => {
   if (result.status === 'pending_confirmation' && result.confirmation !== undefined) {
     output['help'] = [
       `Approve or deny it in the app: ${confirmationLink(result.confirmation)}`,
-      `Call cc_confirmation_status with id ${result.confirmation} and wait 600 to wait for the decision`,
+      `Run \`cc-axi confirmations wait ${result.confirmation} --timeout 600\` to wait for the decision`,
     ];
   }
   return output;
+};
+
+export const confirmationsList: Handler = async (parsed, session) => {
+  const status = single(parsed, '--status');
+  const api = await session.api();
+  const result = await api.call<ConfirmationListResult>(
+    'confirmations.list',
+    defined({ status, limit: positiveInt(parsed, '--limit') }),
+  );
+  const noun = `confirmations${status === undefined ? '' : ` (${status})`}`;
+  if (result.confirmations.length === 0) {
+    return {
+      confirmations: `0 ${noun}`,
+      help: ['Outward connector actions create a confirmation request when they need you'],
+    };
+  }
+  return {
+    confirmations: table(
+      result.confirmations.map((confirmation) => ({
+        id: confirmation.id,
+        status: confirmation.status,
+        action:
+          confirmation.subject.kind === 'connector_action'
+            ? `${confirmation.subject.action} (${confirmation.subject.risk})`
+            : confirmation.subject.kind,
+        expires: confirmation.expiresAt,
+      })),
+      ['id', 'status', 'action', 'expires'],
+    ),
+    count: countLine(result.confirmations.length, result.total, noun),
+    help: ['Run `cc-axi confirmations view <id>` to read one, or open it in the app'],
+  };
 };
 
 function confirmationView(confirmation: ConfirmationResult['confirmation']): {
@@ -114,7 +153,7 @@ function confirmationHelp(id: string, status: string, truncated: boolean): strin
 }
 
 export const confirmationsView: Handler = async (parsed, session) => {
-  const id = parsed.positionals[0] ?? '';
+  const id = confirmationId(parsed.positionals[0] ?? '');
   const api = await session.api();
   const { confirmation } = await api.call<ConfirmationResult>('confirmations.get', { id });
   const { view, truncated } = confirmationView(confirmation);
@@ -123,7 +162,7 @@ export const confirmationsView: Handler = async (parsed, session) => {
 };
 
 export const confirmationsWait: Handler = async (parsed, session) => {
-  const id = parsed.positionals[0] ?? '';
+  const id = confirmationId(parsed.positionals[0] ?? '');
   const timeoutSeconds = positiveInt(parsed, '--timeout') ?? 0;
   if (timeoutSeconds > 600) {
     throw usageError(`invalid value "${String(timeoutSeconds)}" for --timeout`, [

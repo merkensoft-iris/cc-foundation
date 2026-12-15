@@ -7,6 +7,7 @@
 import type { Params, Result, UiMethod } from '@cc/ui-sdk/v1';
 
 import type { CcError } from '../bridge.js';
+import { confirmationsScreen } from '../screens/confirmations.js';
 import { decisionsScreen } from '../screens/decisions.js';
 import { homeScreen } from '../screens/home.js';
 import { issuesScreen } from '../screens/issues.js';
@@ -33,6 +34,7 @@ export const SCREENS: Readonly<Record<ScreenName, AppScreen>> = {
   issues: issuesScreen as Screen<unknown>,
   meetings: meetingsScreen as Screen<unknown> & { readonly ticks: true },
   scorecard: scorecardScreen as Screen<unknown>,
+  confirmations: confirmationsScreen as Screen<unknown>,
   settings: settingsScreen as Screen<unknown>,
   onboarding: onboardingScreen as Screen<unknown>,
 };

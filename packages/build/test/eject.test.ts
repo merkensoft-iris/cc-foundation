@@ -300,9 +300,10 @@ describe('ejected screens (AC-08-10, ADR 0008 decision 1)', { timeout: TSC_TIMEO
     engine = engineWithDefaultUi({ 'ui/app.ts': appWith('settings') });
     const { root } = engine;
     const ejected = ccEject(['settings'], root);
-    expect(ejected.lines.slice(0, 5)).toEqual([
-      'cc-eject: settings ejected from @cc/ui 1.0.0 (4 files); recorded in ui/.cc-ui.json',
+    expect(ejected.lines.slice(0, 6)).toEqual([
+      'cc-eject: settings ejected from @cc/ui 1.0.0 (5 files); recorded in ui/.cc-ui.json',
       '  ui/screens/settings-agents.ts',
+      '  ui/screens/settings-approvals.ts',
       '  ui/screens/settings-backups.ts',
       '  ui/screens/settings-parts.ts',
       '  ui/screens/settings.ts',
@@ -357,6 +358,7 @@ describe('ejected screens (AC-08-10, ADR 0008 decision 1)', { timeout: TSC_TIMEO
       ),
     ).toEqual([
       'ui/screens/settings-agents.ts',
+      'ui/screens/settings-approvals.ts',
       'ui/screens/settings-note.ts',
       'ui/screens/settings-parts.ts',
       'ui/screens/settings.ts',
@@ -365,6 +367,7 @@ describe('ejected screens (AC-08-10, ADR 0008 decision 1)', { timeout: TSC_TIMEO
 
   it('every default screen ejects into a copy that compiles against @cc/ui/v1 and passes D3', async () => {
     const screens = [
+      'confirmations',
       'decisions',
       'home',
       'issues',
@@ -393,7 +396,7 @@ describe('ejected screens (AC-08-10, ADR 0008 decision 1)', { timeout: TSC_TIMEO
     expect(ccEject(['dashboard'], root)).toEqual({
       exitCode: 2,
       lines: [
-        'cc-eject: dashboard is not a default screen of @cc/ui 1.0.0 (screens: decisions, home, issues, items, meetings, onboarding, scorecard, settings)',
+        'cc-eject: dashboard is not a default screen of @cc/ui 1.0.0 (screens: confirmations, decisions, home, issues, items, meetings, onboarding, scorecard, settings)',
       ],
     });
     // A file of the screen the engine already has is never overwritten.

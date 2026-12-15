@@ -36,6 +36,13 @@ export const ISSUE_STATUSES = ['open', 'resolved', 'dropped'] as const;
 export const REVERSIBILITIES = ['two_way', 'one_way'] as const;
 export const GOAL_PERIODS = ['current', 'previous', 'next'] as const;
 export const SEARCH_TYPES = ['items', 'decisions', 'issues', 'meetings'] as const;
+export const CONFIRMATION_STATUSES = [
+  'pending',
+  'approved',
+  'denied',
+  'expired',
+  'consumed',
+] as const;
 export const FORMATS = ['toon', 'json'] as const;
 /** `setup hooks --scope` (07 §8 item 1); `--agents` is checked by its handler. */
 export const HOOK_SCOPE_CHOICES = ['user', 'project'] as const;
@@ -530,6 +537,88 @@ export const COMMANDS: readonly CommandSpec[] = [
       'cc-axi workstreams view quillmarsh --format json',
     ],
     methods: ['workstreams.get'],
+  },
+  {
+    path: 'connectors actions',
+    summary: 'List the actions of the installed connector bindings',
+    kind: 'list',
+    args: [],
+    flags: [
+      { name: '--binding', value: '<label>', description: 'Only this binding label or bnd_ ID' },
+    ],
+    examples: ['cc-axi connectors actions', 'cc-axi connectors actions --binding gmail-alderwick'],
+    methods: ['connectors.actions'],
+    listKey: 'actions',
+    columns: ['binding', 'action', 'risk'],
+  },
+  {
+    path: 'connectors invoke',
+    summary: 'Invoke a connector action through the Policy Engine',
+    kind: 'mutation',
+    args: [
+      { name: 'binding', placeholder: '<binding>', description: 'The binding label or bnd_ ID' },
+      { name: 'action', placeholder: '<action>', description: 'The action name' },
+    ],
+    flags: [
+      { name: '--input', value: "'<json>'", description: 'The action input, a JSON object' },
+      { name: '--wait', value: '<seconds>', description: 'Seconds to wait for the run (0 to 600)' },
+      {
+        name: '--confirmation',
+        value: '<cfm-id>',
+        description: 'An approved confirmation to consume',
+      },
+      { name: '--reason', value: '"<text>"', description: 'Typed reason for a destructive action' },
+      { name: '--workstream', value: '<slug>', description: 'The target workstream' },
+    ],
+    examples: [
+      'cc-axi connectors invoke gmail-alderwick search_messages --input \'{"query":"in:inbox"}\'',
+      'cc-axi connectors invoke gmail-alderwick send_draft --input \'{"draftId":"d-1"}\'',
+    ],
+    methods: ['connectors.invoke'],
+    renamed: { '--confirmation-id': '--confirmation' },
+  },
+  {
+    path: 'confirmations list',
+    summary: 'List confirmation requests',
+    kind: 'list',
+    args: [],
+    flags: [
+      {
+        name: '--status',
+        value: '<status>',
+        description: 'Only this status',
+        choices: CONFIRMATION_STATUSES,
+      },
+      LIMIT,
+    ],
+    examples: ['cc-axi confirmations list', 'cc-axi confirmations list --status pending'],
+    methods: ['confirmations.list'],
+    listKey: 'confirmations',
+    columns: ['id', 'status', 'action', 'expires'],
+  },
+  {
+    path: 'confirmations view',
+    summary: 'Show a confirmation request',
+    kind: 'view',
+    args: [{ name: 'id', placeholder: '<id>', description: 'cfm_ ID' }],
+    flags: [],
+    examples: [
+      'cc-axi confirmations view cfm_7q2',
+      'cc-axi confirmations view cfm_7q2 --format json',
+    ],
+    methods: ['confirmations.get'],
+  },
+  {
+    path: 'confirmations wait',
+    summary: 'Wait for the user to decide a confirmation request',
+    kind: 'view',
+    args: [{ name: 'id', placeholder: '<id>', description: 'cfm_ ID' }],
+    flags: [{ name: '--timeout', value: '<seconds>', description: 'At most 600', required: true }],
+    examples: [
+      'cc-axi confirmations wait cfm_7q2 --timeout 600',
+      'cc-axi confirmations wait cfm_7q2 --timeout 60',
+    ],
+    methods: ['confirmations.wait'],
   },
   {
     path: 'onboarding status',

@@ -14,7 +14,23 @@
           "propertyNames": { "type": "string" },
           "additionalProperties": {}
         },
-        "waitSeconds": { "type": "integer", "minimum": 0, "maximum": 600 }
+        "waitSeconds": { "type": "integer", "minimum": 0, "maximum": 600 },
+        "confirmationId": {
+          "type": "string",
+          "pattern": "^cfm_[A-Za-z0-9_]+$",
+          "description": "ID with the prefix cfm_ (03 §3)"
+        },
+        "reason": { "type": "string", "minLength": 1 },
+        "workstream": {
+          "type": "string",
+          "pattern": "^(?:[a-z0-9][a-z0-9-]*|ws_[A-Za-z0-9_]+)$",
+          "description": "Workstream slug or ws_ ID"
+        },
+        "actionItemId": {
+          "type": "string",
+          "pattern": "^act_[A-Za-z0-9_]+$",
+          "description": "ID with the prefix act_ (03 §3)"
+        }
       },
       "required": ["binding", "action"],
       "additionalProperties": false

@@ -3,17 +3,11 @@
  * become. The relay parses those flags with the CLI's own parser and runs the CLI's own handler,
  * so a tool returns the same TOON text and the same errors as the command (07 §7, C-07-03).
  *
- * Tools whose command is in the 07 §4.2 catalogue (apps/cli/src/spec.ts) use it. The others
- * (meetings, measure and goal detail, connectors, confirmations) use the relay commands below:
- * same shape, same parser, but not CLI commands yet, so `cc-axi --help` does not list them
- * (07 §4.2: a command that is not built is absent).
+ * Tools whose command is in the 07 §4.2 catalogue (apps/cli/src/spec.ts), including connectors
+ * and confirmations from P2-01, use it. The others (meetings, measure and goal detail) use the
+ * relay commands below: same shape, same parser, but not CLI commands yet, so `cc-axi --help`
+ * does not list them (07 §4.2: a command that is not built is absent).
  */
-import {
-  connectorsActions,
-  connectorsInvoke,
-  confirmationsView,
-  confirmationsWait,
-} from '../commands/connectors.js';
 import type { Handler } from '../commands/common.js';
 import { meetingsCapture, meetingsList, meetingsView } from '../commands/meetings.js';
 import { goalsView, measuresView } from '../commands/records.js';
@@ -102,59 +96,6 @@ export const RELAY_COMMANDS: readonly CommandSpec[] = [
     examples: ['cc_get {"ref":"G-0004"}', 'cc_get {"ref":"G-0004","full":true}'],
     methods: ['goals.get', 'workstreams.get'],
   },
-  {
-    path: 'connectors actions',
-    summary: 'List the actions of the installed connector bindings',
-    kind: 'list',
-    args: [],
-    flags: [{ name: '--binding', value: '<label>', description: 'Only this binding' }],
-    examples: ['cc_connector_actions {}', 'cc_connector_actions {"binding":"gmail-alderwick"}'],
-    methods: ['connectors.actions'],
-    listKey: 'actions',
-    columns: ['binding', 'action', 'risk'],
-  },
-  {
-    path: 'connectors invoke',
-    summary: 'Invoke a connector action',
-    kind: 'mutation',
-    args: [
-      { name: 'binding', placeholder: '<binding>', description: 'The binding label' },
-      { name: 'action', placeholder: '<action>', description: 'The action' },
-    ],
-    flags: [
-      { name: '--input', value: "'<json>'", description: 'The action input, a JSON object' },
-      { name: '--wait', value: '<seconds>', description: 'Seconds to wait for the run' },
-    ],
-    examples: [
-      'cc_connector_invoke {"binding":"gmail-alderwick","action":"search_messages"}',
-      'cc_connector_invoke {"binding":"gmail-alderwick","action":"send_draft","input":{"draftId":"d-1"}}',
-    ],
-    methods: ['connectors.invoke'],
-  },
-  {
-    path: 'confirmations view',
-    summary: 'Show a confirmation request',
-    kind: 'view',
-    args: [{ name: 'id', placeholder: '<id>', description: 'cfm_ ID' }],
-    flags: [],
-    examples: [
-      'cc_confirmation_status {"id":"cfm_7q2"}',
-      'cc_confirmation_status {"id":"cfm_8r3"}',
-    ],
-    methods: ['confirmations.get'],
-  },
-  {
-    path: 'confirmations wait',
-    summary: 'Wait for the user to decide a confirmation request',
-    kind: 'view',
-    args: [{ name: 'id', placeholder: '<id>', description: 'cfm_ ID' }],
-    flags: [{ name: '--timeout', value: '<seconds>', description: 'At most 600', required: true }],
-    examples: [
-      'cc_confirmation_status {"id":"cfm_7q2","wait":600}',
-      'cc_confirmation_status {"id":"cfm_7q2","wait":60}',
-    ],
-    methods: ['confirmations.wait'],
-  },
 ];
 
 export const RELAY_HANDLERS: Readonly<Record<string, Handler>> = {
@@ -163,10 +104,6 @@ export const RELAY_HANDLERS: Readonly<Record<string, Handler>> = {
   'meetings capture': meetingsCapture,
   'measures view': measuresView,
   'goals view': goalsView,
-  'connectors actions': connectorsActions,
-  'connectors invoke': connectorsInvoke,
-  'confirmations view': confirmationsView,
-  'confirmations wait': confirmationsWait,
 };
 
 export function findRelayCommand(path: string): CommandSpec | undefined {

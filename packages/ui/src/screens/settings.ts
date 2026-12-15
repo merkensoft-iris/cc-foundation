@@ -12,12 +12,13 @@
  * the hard-to-undo and high-risk ones are explained inline first, and the Tier H ones among
  * them are then confirmed in the app shell's confirm window (C-04-12).
  */
-import type { BackupStatus, PrincipalRow } from '../app/api.js';
+import type { ApprovalsListResult, BackupStatus, PrincipalRow } from '../app/api.js';
 import type { AppRoute, SettingsSection } from '../app/routes.js';
 import type { Screen, Ui } from '../app/screen.js';
 import { button } from '../ui/parts.js';
 import { h, type Child, type VNode } from '../ui/vnode.js';
 import { agentsView, HIGH_RISK, KIND_LABELS } from './settings-agents.js';
+import { approvalsView } from './settings-approvals.js';
 import {
   BACKUP_STATE,
   backUpNow,
@@ -46,6 +47,7 @@ export interface SettingsState {
   readonly principals?: readonly PrincipalRow[];
   readonly backups?: BackupsState;
   readonly backupStatus?: BackupStatus;
+  readonly approvals?: ApprovalsListResult;
   readonly quiet?: QuietTimes;
 }
 
@@ -54,12 +56,13 @@ export const SECTIONS: readonly { readonly id: SettingsSection; readonly label: 
   { id: 'overview', label: 'Overview' },
   { id: 'backups', label: 'Backups' },
   { id: 'agents', label: 'Agent access' },
+  { id: 'approvals', label: 'Approvals' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'ai', label: 'AI' },
 ];
 
 /** Sections the design names that arrive in later versions (core error help points there). */
-const LATER = ['Connectors', 'Browser sessions', 'Approvals', 'Secrets'];
+const LATER = ['Connectors', 'Browser sessions', 'Secrets'];
 
 /** The kinds pushed as desktop notifications (02 §10 rule 2), in plain words. */
 const PUSHED: readonly { kind: string; label: string }[] = [
@@ -82,6 +85,7 @@ function openPanels(ui: Ui): Open {
     overview: false,
     backups: false,
     agents: false,
+    approvals: false,
     notifications: false,
     ai: false,
   }));
@@ -366,6 +370,8 @@ export const settingsScreen: Screen<SettingsState> = {
         return { section, backups: await loadBackups(ui) };
       case 'agents':
         return { section, principals: await loadPrincipals(ui) };
+      case 'approvals':
+        return { section, approvals: await ui.call('approvals.list', {}) };
       case 'notifications':
         return { section, quiet: await loadQuiet(ui) };
       case 'ai':
@@ -379,15 +385,22 @@ export const settingsScreen: Screen<SettingsState> = {
         ? backupsView(state.backups, open.backups, toggler(ui, 'backups'), ui)
         : state.section === 'agents'
           ? agentsView(state.principals ?? [], open.agents, toggler(ui, 'agents'), ui)
-          : state.section === 'notifications'
-            ? notificationsView(
-                state.quiet ?? { quietHours: [], hardBlocks: 0 },
-                open.notifications,
+          : state.section === 'approvals'
+            ? approvalsView(
+                state.approvals ?? { approvals: [], total: 0 },
+                open.approvals,
+                toggler(ui, 'approvals'),
                 ui,
               )
-            : state.section === 'ai'
-              ? aiView(open.ai, ui)
-              : overviewView(state, ui);
+            : state.section === 'notifications'
+              ? notificationsView(
+                  state.quiet ?? { quietHours: [], hardBlocks: 0 },
+                  open.notifications,
+                  ui,
+                )
+              : state.section === 'ai'
+                ? aiView(open.ai, ui)
+                : overviewView(state, ui);
     return h(
       'section',
       { class: 'screen settings' },

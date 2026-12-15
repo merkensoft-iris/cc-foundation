@@ -37,6 +37,8 @@ export const ID_PREFIXES = {
   event: 'evt',
   secretRef: 'sec',
   onboarding: 'onb',
+  confirmation: 'cfm',
+  standingApproval: 'sap',
 } as const;
 
 export const WorkspaceId = id('wsp');

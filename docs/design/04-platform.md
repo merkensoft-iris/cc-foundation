@@ -324,6 +324,7 @@ interface ConfirmationRequest {
   actionItemId?: ActionItemId;
   payloadPreview: string;                // exact human-readable preview: full text, recipients, URLs, counts
   payloadHash: string;                   // sha256 of the canonical JSON payload
+  payload?: Record<string, unknown>;     // the canonical JSON payload behind payloadHash, stored so approval runs exactly what was hashed and the app can edit it
   status: 'pending' | 'approved' | 'denied' | 'expired' | 'consumed';
   decidedAt?: UtcTimestamp;
   decisionNote?: string;
@@ -365,7 +366,7 @@ interface StandingApproval {
 1. `write_external` standing approvals are scope-based, for example the calendar approval of 02 §9.2.
 2. `send_publish` is pre-approved only by exact payload hash, with the one exception of rule 5. Approving three LinkedIn drafts in a content review creates one approval holding their three text hashes, valid until each scheduled time plus 1 hour. Publishing any other text needs a new confirmation.
 3. `destructive` standing approval is allowed only for deleting CC-owned calendar events (02 §9.2). `credential` and `financial` never get standing approvals.
-4. The user can list and revoke standing approvals in Settings at any time.
+4. The user can list and revoke standing approvals in Settings → Approvals at any time (`approvals.list`, `approvals.revoke`; granting one with `approvals.grant` is Tier H, §4.3 rule 4).
 5. **Ticket-run standing approval.** The scheduled ticket run ([06 §11.2](06-connector-discovery.md#112-ticket-run)) files issues in the user's own engine repository, which is `send_publish` for the `github` connector's `create_issue`. It is the one scope-based `send_publish` approval: action `create_issue` on the `github` binding whose token is limited to that repository, with constraints `repo`, `labels: ["cc:request"]`, `issueTemplate: "connector-request"` and `maxPerDay`. Granting it is human-only (§4.3). It never covers adding or removing labels, so it can never apply `cc:approved` or `cc:rejected` ([06](06-connector-discovery.md) C-06-11).
 6. **Backup uploads** to a Google Drive or S3 destination (§9.1) are `write_external` under a scope-based approval created when the user sets the destination, limited to that destination's folder or prefix.
 

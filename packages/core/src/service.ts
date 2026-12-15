@@ -48,7 +48,9 @@ import {
 import type { Logger } from './logger.js';
 import { silentLogger } from './logger.js';
 import { registerConnectorHandlers } from './handlers/connectors.js';
+import { registerApprovalHandlers } from './handlers/approvals.js';
 import { registerBackupHandlers } from './handlers/backups.js';
+import { registerConfirmationHandlers } from './handlers/confirmations.js';
 import { registerItemHandlers } from './handlers/items.js';
 import { registerMeetingHandlers } from './handlers/meetings.js';
 import { registerOnboardingHandlers, type CommittedListener } from './handlers/onboarding.js';
@@ -57,6 +59,7 @@ import { registerReadHandlers } from './handlers/reads.js';
 import { registerReviewHandlers } from './handlers/review.js';
 import { registerWriteHandlers } from './handlers/writes.js';
 import { Meetings } from './meetings.js';
+import { PolicyEngine, type ConnectorActionExecutor, type ConnectorCatalog } from './policy.js';
 import { Principals } from './principals.js';
 import { scheduleRhythmJobs, type RhythmJobs, type RhythmListener } from './rhythm-jobs.js';
 import { StorePrincipalDirectory } from './store-principals.js';
@@ -86,6 +89,12 @@ export interface CoreOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** The installed connector actions (INV-03-08); none until the Connector Host (P2). */
   readonly installedActions?: InstalledActions;
+  /** The installed connector manifests and granted permissions for the Policy Engine (04 §7). */
+  readonly connectorCatalog?: ConnectorCatalog;
+  /** Runs an allowed connector action; supplied by the Connector Host (P2-02) or a fixture. */
+  readonly executeConnectorAction?: ConnectorActionExecutor;
+  /** How long a confirmation request waits for the user; 24 hours by default (04 §7.3). */
+  readonly confirmationTtlMs?: number;
   /** Called after the onboarding commit, with the committed answers (01 §3 S9). */
   readonly onOnboardingCommitted?: CommittedListener;
   /** Registers the method handlers on the dispatcher. */
@@ -131,6 +140,8 @@ export interface CoreHandle {
   readonly scheduler: Scheduler;
   /** The backups of 04 §9.1. */
   readonly backups: Backups;
+  /** The Policy Engine of 04 §7. */
+  readonly policy: PolicyEngine;
 }
 
 export interface CoreService extends CoreHandle {
@@ -293,6 +304,15 @@ async function serve(options: CoreOptions, basics: Basics): Promise<CoreService>
     logger,
     ...(options.validateResults === undefined ? {} : { validateResults: options.validateResults }),
   });
+  const policy = new PolicyEngine({
+    store,
+    clock,
+    ...(options.connectorCatalog === undefined ? {} : { catalog: options.connectorCatalog }),
+    ...(options.executeConnectorAction === undefined
+      ? {}
+      : { executor: options.executeConnectorAction }),
+    ...(options.confirmationTtlMs === undefined ? {} : { ttlMs: options.confirmationTtlMs }),
+  });
   const handle: CoreHandle = {
     userData,
     store,
@@ -302,6 +322,7 @@ async function serve(options: CoreOptions, basics: Basics): Promise<CoreService>
     principals,
     scheduler,
     backups,
+    policy,
   };
 
   const plan = planEndpoint({ userData, tmpRoot });
@@ -326,7 +347,9 @@ async function serve(options: CoreOptions, basics: Basics): Promise<CoreService>
   });
   registerMeetingHandlers(dispatcher, meetings, store, clock);
   registerPrincipalHandlers(dispatcher, principals);
-  registerConnectorHandlers(dispatcher, store, clock);
+  registerConnectorHandlers(dispatcher, policy);
+  registerConfirmationHandlers(dispatcher, store, clock, policy);
+  registerApprovalHandlers(dispatcher, store, clock, policy);
   // The commit writes the series and their instances: the rhythm jobs plan around them.
   // They are scheduled once the core listens, below.
   let replanRhythm = (): void => undefined;
@@ -342,7 +365,7 @@ async function serve(options: CoreOptions, basics: Basics): Promise<CoreService>
     dispatcher,
     clock,
     logger,
-    rules: confirmRules({ principals, backups }),
+    rules: confirmRules({ principals, backups, store, policy }),
     ...(options.intentTtlMs === undefined ? {} : { ttlMs: options.intentTtlMs }),
   });
 

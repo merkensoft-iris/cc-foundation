@@ -37,7 +37,7 @@ const home = {
 };
 
 describe('the frame and deep links', () => {
-  it('has the screens of P1-11 in a fixed order and no Confirmations screen (Q3)', () => {
+  it('has the screens of P1-11 and the P2-01 Confirmations screen in a fixed order (Q3)', () => {
     expect(NAV.map((entry) => entry.label)).toEqual([
       'Home',
       'Items',
@@ -45,11 +45,12 @@ describe('the frame and deep links', () => {
       'Issues and risks',
       'Meetings',
       'Scorecard',
+      'Confirmations',
       'Settings',
     ]);
   });
 
-  it('opens items and meetings from their links; a confirmation link opens its inline prompt on Home', async () => {
+  it('opens items, meetings and confirmations from their deep links (04 §4.3 rule 3)', async () => {
     expect(routeOfLink({ kind: 'items', target: 'A-0142' })).toEqual({
       screen: 'items',
       ref: 'A-0142',
@@ -59,11 +60,31 @@ describe('the frame and deep links', () => {
       ref: 'mtg_1',
     });
     const route = routeOfLink({ kind: 'confirmations', target: 'cfm_7q2' });
-    expect(route).toEqual({ screen: 'home', confirmation: 'cfm_7q2' });
-    const app = await startApp({ 'home.get': () => home }, route);
-    expect(textOf(byTest(app.tree(), 'confirmation-prompt'))).toMatch(
-      /Confirmation cfm_7q2.*decided inline.*Confirmations screen arrives in phase 2/,
+    expect(route).toEqual({ screen: 'confirmations', id: 'cfm_7q2' });
+    const confirmation = {
+      id: 'cfm_7q2',
+      createdAt: '2026-11-13T03:00:00Z',
+      expiresAt: '2026-11-14T03:00:00Z',
+      requestedBy: { kind: 'user' as const },
+      subject: {
+        kind: 'connector_action' as const,
+        bindingId: 'bnd_gmail_ald' as const,
+        action: 'send_draft',
+        risk: 'send_publish' as const,
+      },
+      payloadPreview: 'To: lead@example.invalid\nSubject: Revised proposal',
+      payloadHash: 'a'.repeat(64),
+      payload: { draftId: 'd-1' },
+      status: 'pending' as const,
+    };
+    const app = await startApp(
+      {
+        'confirmations.list': () => ({ confirmations: [confirmation], total: 1 }),
+        'confirmations.get': () => ({ confirmation }),
+      },
+      route,
     );
+    expect(textOf(byTest(app.tree(), 'payload-preview'))).toContain('Subject: Revised proposal');
   });
 
   it('a deep link that arrives while the first screen is chosen wins over Home (a cold start from a link)', async () => {

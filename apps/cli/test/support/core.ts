@@ -113,6 +113,8 @@ export interface TestCoreOptions {
   readonly data?: FixtureData | null;
   /** Principals to create besides `cli-default`; default all of PRINCIPALS. */
   readonly principals?: readonly string[];
+  /** Supplies a fixture `gmail` manifest for `connectors actions | invoke` (P2-01). */
+  readonly connectors?: boolean;
 }
 
 export interface TestCore {
@@ -137,6 +139,22 @@ export async function startTestCore(options: TestCoreOptions): Promise<TestCore>
     clock: FIXED_CLOCK,
     validateResults: true,
     installedActions: (binding) => BINDINGS.find((known) => known.id === binding.id)?.actions ?? [],
+    connectorCatalog: (binding) => {
+      if (options.connectors !== true || binding.connectorId !== 'gmail') return undefined;
+      return {
+        bindingId: binding.id,
+        label: binding.label,
+        connectorId: 'gmail',
+        grantedScopes: [],
+        workstreamIds: ['ws_ald'],
+        confirmationOverrides: {},
+        actions: [
+          { name: 'search_messages', risk: 'read', confirmation: 'policy' },
+          { name: 'create_draft', risk: 'write_external_draft', confirmation: 'policy' },
+          { name: 'send_draft', risk: 'send_publish', confirmation: 'always' },
+        ],
+      };
+    },
   });
   if (data !== null) seed(core, data);
   for (const name of options.principals ?? PRINCIPALS) {
