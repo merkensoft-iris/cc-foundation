@@ -1094,14 +1094,38 @@ export class ConnectorHost {
                 status: 'failed',
                 startedAt: startedAt.toISOString(),
                 code: 'E_PROTOCOL',
-                detail: `the run child printed a non-JSON line: ${line.slice(0, 200)}`,
+                // Redacted whole, then cut: a cut first could leave part of a secret.
+                detail: `the run child printed a non-JSON line: ${redact.uncapped(line).slice(0, 200)}`,
                 retryable: false,
                 records: [],
                 log: session.log,
               });
               return;
             }
-            this.#handleChildMessage(message, session, pkg, scoped, settle, startedAt);
+            // A malformed message from the child must never throw out of this handler: it
+            // would take down the host process (and core with it) and the run would go
+            // unrecorded. Anything unexpected fails the run instead (05 §10.2 rule 6).
+            try {
+              if (
+                typeof message !== 'object' ||
+                message === null ||
+                typeof (message as { type?: unknown }).type !== 'string'
+              ) {
+                throw new HostError('E_PROTOCOL', 'the run child sent a message without a type');
+              }
+              this.#handleChildMessage(message, session, pkg, scoped, settle, startedAt);
+            } catch (error) {
+              settle({
+                status: 'failed',
+                startedAt: startedAt.toISOString(),
+                code: 'E_PROTOCOL',
+                detail: `the run child sent a malformed message: ${error instanceof Error ? error.message : String(error)}`,
+                retryable: false,
+                records: [],
+                log: session.log,
+              });
+              return;
+            }
           }
         });
 
@@ -1306,6 +1330,21 @@ export class ConnectorHost {
     pkg: LoadedConnector,
     record: ConnectorRecord,
   ): { code: string; message: string } | undefined {
+    // The record crossed a process boundary: check its envelope before reading it.
+    const envelope: unknown = record;
+    if (
+      typeof envelope !== 'object' ||
+      envelope === null ||
+      typeof record.type !== 'string' ||
+      typeof record.externalId !== 'string' ||
+      record.externalId === '' ||
+      typeof record.occurredAt !== 'string'
+    ) {
+      return {
+        code: 'E_RECORD_INVALID',
+        message: 'an emitted record needs a string type, externalId and occurredAt',
+      };
+    }
     if (
       !pkg.manifest.records.includes(record.type) ||
       !pkg.manifest.permissions.records.write.includes(record.type)

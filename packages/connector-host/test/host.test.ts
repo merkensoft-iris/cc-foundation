@@ -30,6 +30,14 @@ export const actions = {
     process.stdout.write(JSON.stringify({ type: 'log', level: SECRET, msg: 'm' }) + '\\n');
     return {};
   },
+  emit_undefined: async (ctx) => {
+    ctx.emit(undefined);
+    return {};
+  },
+  raw_null: () => rawExit(null),
+  // The cut at 200 characters falls inside the key.
+  non_json_leak: () =>
+    new Promise(() => process.stdout.write('x'.repeat(190) + SECRET + '\\n', () => process.exit(0))),
   stderr_cut: () =>
     new Promise(() => process.stderr.write(SECRET + '.'.repeat(3990), () => process.exit(3))),
   do_thing: async (ctx, input) => {
@@ -175,6 +183,9 @@ function wellBehavedManifest(overrides: Record<string, unknown> = {}): Record<st
         ...ACTION_DEFAULTS,
       },
       { name: 'chatty', title: 'Chatty', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      { name: 'emit_undefined', title: 'Raw', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      { name: 'raw_null', title: 'Raw', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      { name: 'non_json_leak', title: 'Raw', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
       {
         name: 'raw_needs_user_number',
         title: 'Raw',
@@ -496,6 +507,39 @@ describe('ConnectorHost', () => {
       const stored = JSON.stringify({ runs: fakes.runsLog, outcome });
       expect(stored).not.toContain('fixture');
       expect(stored).not.toContain('ixture');
+    } finally {
+      await tmp.cleanup();
+    }
+  });
+
+  it('05 §10.2 rule 6 a malformed emit or message fails the run, never the host, and the run is recorded (third review N4)', async () => {
+    const { tmp, host, fakes } = await wellBehavedHost();
+    try {
+      const id = 'bnd_testgcal0000000000000001';
+      const emitted = await host.invoke(id, 'emit_undefined', {});
+      expect(emitted).toMatchObject({ status: 'failed', code: 'E_RECORD_INVALID' });
+      const nulled = await host.invoke(id, 'raw_null', {});
+      expect(nulled).toMatchObject({ status: 'failed', code: 'E_PROTOCOL' });
+      expect(fakes.runsLog).toHaveLength(2);
+      // The host is still serving runs.
+      expect((await host.invoke(id, 'do_thing', { n: 1 })).status).toBe('ok');
+    } finally {
+      await tmp.cleanup();
+    }
+  });
+
+  it('05 §10.2 rule 6 redacts a non-JSON stdout line before cutting it (third review N5)', async () => {
+    const { tmp, host, fakes } = await wellBehavedHost();
+    try {
+      fakes.auth = {
+        method: 'api_key',
+        inject: { in: 'header', name: 'X-Api-Key' },
+        value: 'KEY-fixture',
+      };
+      const outcome = await host.invoke('bnd_testgcal0000000000000001', 'non_json_leak', {});
+      expect(outcome).toMatchObject({ status: 'failed', code: 'E_PROTOCOL' });
+      const stored = JSON.stringify({ runs: fakes.runsLog, outcome });
+      expect(stored).not.toContain('fixtur');
     } finally {
       await tmp.cleanup();
     }
