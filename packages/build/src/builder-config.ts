@@ -14,6 +14,7 @@
 import { APP_ID, EXECUTABLE_NAME, PRODUCT_NAME } from '@cc/build-runtime';
 import type { Configuration } from 'electron-builder';
 
+import { CONNECTOR_NODE_RESOURCE_DIR } from './connector-node.js';
 import { REQUIRED_FUSES } from './fuses.js';
 
 export { APP_ID, EXECUTABLE_NAME, PRODUCT_NAME };
@@ -40,6 +41,11 @@ export interface BuilderConfigOptions {
   readonly files: readonly string[];
   /** Installers (dmg and zip, NSIS, AppImage) instead of the unpacked app. */
   readonly installer?: boolean;
+  /**
+   * The staged pinned Node for connector runs (ADR 0009, `connector-node.ts`), shipped as
+   * `connector-node/` in the app's resources, outside the asar so it can be executed.
+   */
+  readonly connectorNodeDir?: string;
 }
 
 /** electron-builder's fuse options, from the design's list (04 §10 rule 5). */
@@ -75,6 +81,13 @@ export function builderConfig(options: BuilderConfigOptions): Configuration {
       { from: options.stageDir, to: '.', filter: ['**/*'] },
     ],
     asar: true,
+    ...(options.connectorNodeDir === undefined
+      ? {}
+      : {
+          extraResources: [
+            { from: options.connectorNodeDir, to: CONNECTOR_NODE_RESOURCE_DIR, filter: ['**/*'] },
+          ],
+        }),
     electronFuses: electronFuses(),
     // better-sqlite3 is rebuilt for Electron's Node (08 §3).
     npmRebuild: true,

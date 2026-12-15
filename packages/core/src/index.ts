@@ -36,6 +36,7 @@ export {
 } from './backups/keys.js';
 export { DEFAULT_RETENTION, selectKept, type Retention } from './backups/retention.js';
 export { systemClock, type Clock, type TimerHandle } from './clock.js';
+export { connectorHostPorts } from './connectors.js';
 export {
   canonicalJson,
   ConfirmIntents,

@@ -2,7 +2,7 @@
   "name": "@cc/connector-sdk",
   "version": "0.0.0",
   "private": true,
-  "description": "ConnectorModule, ConnectorContext, record types, capability contracts",
+  "description": "ConnectorModule, ConnectorContext, ScopedHttp types and manifest validation (05 §5-6)",
   "type": "module",
   "exports": {
     ".": {
@@ -15,5 +15,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

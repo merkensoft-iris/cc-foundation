@@ -89,7 +89,7 @@ cc-foundation/
                                     # schedulers, backups and restore tests (04 §9.1), Connector Host supervisor,
                                     # lock loader, headless mode
     connector-sdk/                  # ConnectorModule, ConnectorContext, record types, capability contracts (calendar@1)
-    connector-host/                 # connector runs in utilityProcess, ScopedHttp, auth injection, cursors
+    connector-host/                 # connector runs in a bundled Node with --permission (ADR 0009), ScopedHttp, auth injection, cursors
     browser-host/                   # Playwright contexts, guards G1-G8, GuardedPage, needs-you,
       discovery-rules.ts            # click classification K1-K8 (06 §6.2)
     orchestrator/                   # AiProvider interface, adapter loading, agent profiles, data policy,

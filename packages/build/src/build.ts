@@ -37,6 +37,7 @@ import {
 } from '@cc/build-runtime';
 
 import { builderConfig, type BuilderConfigOptions } from './builder-config.js';
+import { stageConnectorNode } from './connector-node.js';
 import {
   CONFIG_FILE,
   loadEngineConfig,
@@ -87,8 +88,20 @@ export interface BuildOptions {
   readonly git?: string | null;
   readonly typecheck?: Typecheck;
   readonly packager?: Packager;
+  /** Stages the pinned connector Node into a directory (ADR 0009); downloads by default. */
+  readonly connectorNode?: (destDir: string) => Promise<void>;
   readonly now?: () => Date;
 }
+
+/** Downloads (or reuses from the cache), verifies and stages the pinned connector Node. */
+function defaultConnectorNode(outDir: string): (destDir: string) => Promise<void> {
+  return async (destDir) => {
+    await stageConnectorNode({ destDir, cacheDir: join(outDir, CONNECTOR_NODE_CACHE) });
+  };
+}
+
+/** Verified Node archives, kept between builds so a rebuild needs no network. */
+const CONNECTOR_NODE_CACHE = '.connector-node-cache';
 
 /** The stage directory: generated files added at the app root. */
 export const STAGE_DIR = '.stage';
@@ -241,11 +254,20 @@ export async function runBuild(options: BuildOptions): Promise<CommandResult> {
     lines.push(`cc-build: ok (not packaged) ${relative(root, stageDir) || stageDir}`);
     return { exitCode: 0, lines };
   }
+  const connectorNodeDir = join(outDir, '.connector-node');
+  try {
+    await (options.connectorNode ?? defaultConnectorNode(outDir))(connectorNodeDir);
+  } catch (error) {
+    return fail(
+      `the pinned connector Node is unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   const configOptions: BuilderConfigOptions = {
     projectDir: root,
     outDir,
     stageDir,
     files,
+    connectorNodeDir,
     ...(options.installer === undefined ? {} : { installer: options.installer }),
   };
   try {

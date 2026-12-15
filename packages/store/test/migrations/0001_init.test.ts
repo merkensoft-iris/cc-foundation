@@ -39,8 +39,13 @@ const TABLES_OF_SECTION_12 = [
   'fts_items',
 ];
 
-/** Tables of 03 §12 point 2 that later migrations add: onboarding (0003, P1-12). */
-const ADDED_LATER = ['onboarding'];
+/** Tables of 03 §12 point 2 that later migrations add: onboarding (0003, P1-12); the Connector Host's tables (0004, P2-02). */
+const ADDED_LATER = [
+  'onboarding',
+  'connector_records',
+  'connector_cursors',
+  'connector_idempotency',
+];
 
 describe('migration 0001_init', () => {
   it('applies clean to an empty database', () => {

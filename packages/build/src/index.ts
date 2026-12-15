@@ -14,6 +14,16 @@ export const PACKAGE_NAME = '@cc/build';
 
 export { REQUIRED_FUSES, type RequiredFuse } from './fuses.js';
 export {
+  CONNECTOR_NODE_ARCHIVES,
+  CONNECTOR_NODE_RESOURCE_DIR,
+  CONNECTOR_NODE_VERSION,
+  stageConnectorNode,
+  type ArchiveFetcher,
+  type NodeArchive,
+  type StageConnectorNodeOptions,
+  type StagedConnectorNode,
+} from './connector-node.js';
+export {
   APP_ID,
   builderConfig,
   DEEP_LINK_SCHEME,
