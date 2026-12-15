@@ -141,7 +141,17 @@ export function createScopedHttp(options: {
       const authOrigin = first.origin;
       let url = first;
       let method = req.method;
+      // One deadline for the whole redirect chain, not a fresh timeout per hop.
+      const deadline = Date.now() + (req.timeoutMs ?? DEFAULT_TIMEOUT_MS);
       for (let hop = 0; ; hop++) {
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) {
+          observe?.('network_error');
+          throw new HostError(
+            'E_NETWORK',
+            `request to ${first.hostname} timed out across its redirects`,
+          );
+        }
         const headers: Record<string, string> = { ...connectorHeaders };
         const target = new URL(url.toString());
         if (target.origin === authOrigin) {
@@ -160,7 +170,7 @@ export function createScopedHttp(options: {
           url: target.toString(),
           headers,
           body,
-          timeoutMs: req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          timeoutMs: remainingMs,
         };
         let response: TransportResponse;
         try {

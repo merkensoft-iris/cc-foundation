@@ -8,8 +8,12 @@
 export { AuthUnavailableError, HostError } from './errors.js';
 export {
   ConnectorHost,
+  makeRedactor,
   nodeFetchTransport,
+  refuseSymlinks,
+  secretsOf,
   type ConnectorHostOptions,
+  type Redactor,
   type InvokeOutcome,
   type LoadedConnector,
   type SyncOutcome,

@@ -332,3 +332,23 @@ describe('nodeFetchTransport never follows a redirect itself', () => {
     }
   });
 });
+
+describe('ScopedHttp timeouts', () => {
+  it('gives a redirect chain one deadline, not a fresh timeout per hop', async () => {
+    const budgets: number[] = [];
+    const http = createScopedHttp({
+      hosts: ['api.example.com'],
+      auth: { method: 'none' },
+      transport: async (req) => {
+        budgets.push(req.timeoutMs);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return req.url.endsWith('/x')
+          ? { status: 302, headers: { location: '/y' }, body: '' }
+          : { status: 200, headers: {}, body: 'ok' };
+      },
+    });
+    await http.request({ method: 'GET', url: 'https://api.example.com/x', timeoutMs: 1_000 });
+    expect(budgets[0]).toBeLessThanOrEqual(1_000);
+    expect(budgets[1]).toBeLessThanOrEqual(1_000 - 40);
+  });
+});

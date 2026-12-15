@@ -16,7 +16,22 @@ import { FakePorts, WRAPPER_PATH, fixturePackage, tempDir } from './helpers.js';
 /** A fixture connector: one well-behaved action and sync, plus the misbehaving ones. */
 const WELL_BEHAVED = `
 const get = async (ctx, key) => await ctx.state.get(key);
+// Writes one raw protocol line, as a careless or hostile connector could, and exits.
+const rawExit = (message) =>
+  new Promise(() => process.stdout.write(JSON.stringify(message) + '\\n', () => process.exit(0)));
+const SECRET = 'KEY-fixture';
 export const actions = {
+  raw_needs_user_number: () => rawExit({ type: 'needs_user', reason: 'signed_out', detail: 42 }),
+  raw_error_object: () => rawExit({ type: 'error', code: { x: 1 }, message: { nested: 'x' } }),
+  plain_needs_user_object: (ctx) => ctx.needsUser('signed_out', { why: 'expired' }),
+  leak_reason: () => rawExit({ type: 'needs_user', reason: 'R:' + SECRET, detail: 'x' }),
+  leak_code: () => rawExit({ type: 'error', code: 'E_' + SECRET, message: 'm' }),
+  leak_level: async () => {
+    process.stdout.write(JSON.stringify({ type: 'log', level: SECRET, msg: 'm' }) + '\\n');
+    return {};
+  },
+  stderr_cut: () =>
+    new Promise(() => process.stderr.write(SECRET + '.'.repeat(3990), () => process.exit(3))),
   do_thing: async (ctx, input) => {
     ctx.log('info', 'doing the thing', { n: Number(input?.n ?? 0) });
     const count = Number((await ctx.state.get('count')) ?? '0') + 1;
@@ -160,6 +175,31 @@ function wellBehavedManifest(overrides: Record<string, unknown> = {}): Record<st
         ...ACTION_DEFAULTS,
       },
       { name: 'chatty', title: 'Chatty', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      {
+        name: 'raw_needs_user_number',
+        title: 'Raw',
+        risk: 'read',
+        idempotent: false,
+        ...ACTION_DEFAULTS,
+      },
+      {
+        name: 'raw_error_object',
+        title: 'Raw',
+        risk: 'read',
+        idempotent: false,
+        ...ACTION_DEFAULTS,
+      },
+      {
+        name: 'plain_needs_user_object',
+        title: 'Raw',
+        risk: 'read',
+        idempotent: false,
+        ...ACTION_DEFAULTS,
+      },
+      { name: 'leak_reason', title: 'Raw', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      { name: 'leak_code', title: 'Raw', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      { name: 'leak_level', title: 'Raw', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
+      { name: 'stderr_cut', title: 'Raw', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
       { name: 'leaky_error', title: 'Leaky', risk: 'read', idempotent: false, ...ACTION_DEFAULTS },
       {
         name: 'leaky_needs_user',
@@ -395,6 +435,67 @@ describe('ConnectorHost', () => {
       // A non-scalar field is stored as redacted JSON text, never as the raw object.
       const entry = fakes.runsLog[0] as { log: { fields?: Record<string, unknown> }[] };
       expect(typeof entry.log[0]?.fields?.['echo']).toBe('string');
+    } finally {
+      await tmp.cleanup();
+    }
+  });
+
+  it('05 §10.2 rule 6 a malformed terminal message is still recorded: non-text detail is carried as text, unknown fields are refused (re-review N1, N3)', async () => {
+    const { tmp, host, fakes } = await wellBehavedHost();
+    try {
+      const id = 'bnd_testgcal0000000000000001';
+      fakes.auth = {
+        method: 'api_key',
+        inject: { in: 'header', name: 'X-Api-Key' },
+        value: 'KEY-fixture',
+      };
+      const outcomes = [];
+      for (const action of [
+        'raw_needs_user_number',
+        'raw_error_object',
+        'plain_needs_user_object',
+        'leak_reason',
+        'leak_code',
+        'leak_level',
+      ]) {
+        outcomes.push(await host.invoke(id, action, {}));
+      }
+      expect(outcomes).toMatchObject([
+        { status: 'needs_user', reason: 'signed_out', detail: '42' },
+        { status: 'failed', code: 'E_INVOCATION', message: '{"nested":"x"}' },
+        { status: 'needs_user', reason: 'signed_out', detail: '{"why":"expired"}' },
+        { status: 'failed', code: 'E_PROTOCOL' },
+        { status: 'failed', code: 'E_INVOCATION' },
+        { status: 'ok' },
+      ]);
+      // Every run was recorded, and nothing the child put in a code, reason or level kept the key.
+      expect(fakes.runsLog).toHaveLength(6);
+      const leveled = fakes.runsLog[5] as { log: { level: string }[] };
+      expect(leveled.log[0]?.level).toBe('info');
+      const stored = JSON.stringify({
+        runs: fakes.runsLog,
+        binding: fakes.bindings.get(id),
+        outcomes,
+      });
+      expect(stored).not.toContain('fixture');
+    } finally {
+      await tmp.cleanup();
+    }
+  });
+
+  it('05 §10.2 rule 6 redacts the stderr tail before cutting it, so a cut never leaves part of a secret (re-review N2)', async () => {
+    const { tmp, host, fakes } = await wellBehavedHost();
+    try {
+      fakes.auth = {
+        method: 'api_key',
+        inject: { in: 'header', name: 'X-Api-Key' },
+        value: 'KEY-fixture',
+      };
+      const outcome = await host.invoke('bnd_testgcal0000000000000001', 'stderr_cut', {});
+      expect(outcome).toMatchObject({ status: 'failed', code: 'E_RUNTIME' });
+      const stored = JSON.stringify({ runs: fakes.runsLog, outcome });
+      expect(stored).not.toContain('fixture');
+      expect(stored).not.toContain('ixture');
     } finally {
       await tmp.cleanup();
     }

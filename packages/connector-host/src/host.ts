@@ -78,6 +78,7 @@ async function waitAtMost(done: Promise<void>, ms: number): Promise<void> {
 const MAX_CONCURRENT_RUNS = 4; // 05 §10.2 rule 2
 const MAX_LOG_LINES = 500;
 const MAX_LOG_TEXT = 2_000;
+const STDERR_TAIL = 4_000;
 
 /** What a sync handler returns (05 §6 SyncHandler). */
 const SYNC_OUTPUT_SCHEMA = {
@@ -107,35 +108,76 @@ function connectorStateKey(key: string): string {
 }
 
 /** The auth values nothing the host stores may contain, in the forms they travel in. */
-function secretsOf(auth: AuthMaterial): string[] {
+export function secretsOf(auth: AuthMaterial): string[] {
   const raw =
     auth.method === 'api_key'
       ? [`${auth.inject.prefix ?? ''}${auth.value}`, auth.value]
       : auth.method === 'oauth2'
         ? [auth.accessToken]
         : [];
-  const forms = raw.flatMap((value) => [
-    value,
-    encodeURIComponent(value),
-    new URLSearchParams({ v: value }).toString().slice(2),
-  ]);
+  const lowerHex = (text: string): string =>
+    text.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase());
+  const forms = raw.flatMap((value) => {
+    const component = encodeURIComponent(value);
+    const form = new URLSearchParams({ v: value }).toString().slice(2);
+    return [
+      value,
+      component,
+      lowerHex(component),
+      form,
+      lowerHex(form),
+      // As it appears inside JSON text: quotes and backslashes escaped.
+      JSON.stringify(value).slice(1, -1),
+    ];
+  });
   return [...new Set(forms)].filter((value) => value.length >= 4);
 }
 
-/** Redacts one child-originated string before the host stores or reports it. */
-export type Redactor = (text: string) => string;
+/** Any value as text, never throwing: the record of a run must not depend on its shape. */
+function asText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    const json = JSON.stringify(value);
+    if (json !== undefined) return json;
+  } catch {
+    // fall through: cyclic or hostile values
+  }
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Redacts one child-originated value before the host stores or reports it. It never throws:
+ * a value it cannot print becomes a placeholder, so a run is always recorded.
+ */
+export interface Redactor {
+  (value: unknown): string;
+  /** The same redaction without the length cap, for text the caller cuts itself. */
+  readonly uncapped: (value: unknown) => string;
+  /** Length of the longest secret form, so a caller cutting raw text can drop a partial one. */
+  readonly longestSecret: number;
+}
 
 /**
  * Every string a run hands back (log lines, error and needs_user detail, health detail,
  * stderr) passes through this before it is stored: injected credentials become
- * `[redacted]`, the run's directories and the user's home become placeholders, and the
- * text is capped (05 §6, §10.2 rule 6).
+ * `[redacted]`, the run's directories and the user's home become placeholders (matched
+ * without case where the file system ignores it), and the text is capped (05 §6,
+ * §10.2 rule 6).
  */
 export function makeRedactor(
   secrets: readonly string[],
   paths: readonly { readonly path: string; readonly as: string }[],
 ): Redactor {
-  const pathForms = paths
+  const caseless = process.platform === 'win32' || process.platform === 'darwin';
+  const pathRules = paths
     .flatMap(({ path: p, as }) => [
       { from: p, as },
       { from: p.replaceAll('\\', '/'), as },
@@ -143,30 +185,69 @@ export function makeRedactor(
     ])
     .filter(({ from }) => from.length > 1)
     // Longest first, so a run dir inside the home dir is named as the run dir.
-    .sort((a, b) => b.from.length - a.from.length);
+    .sort((a, b) => b.from.length - a.from.length)
+    .map(({ from, as }) => ({
+      pattern: new RegExp(escapeRegExp(from), caseless ? 'gi' : 'g'),
+      as,
+    }));
   const sortedSecrets = [...secrets].sort((a, b) => b.length - a.length);
-  return (text) => {
-    let out = text;
-    for (const secret of sortedSecrets) out = out.split(secret).join('[redacted]');
-    for (const { from, as } of pathForms) out = out.split(from).join(as);
+  const uncapped = (value: unknown): string => {
+    try {
+      let out = asText(value);
+      for (const secret of sortedSecrets) out = out.split(secret).join('[redacted]');
+      for (const { pattern, as } of pathRules) out = out.replace(pattern, () => as);
+      return out;
+    } catch {
+      return '[unredactable]';
+    }
+  };
+  const redact = (value: unknown): string => {
+    const out = uncapped(value);
     return out.length > MAX_LOG_TEXT ? `${out.slice(0, MAX_LOG_TEXT)}…` : out;
   };
+  return Object.assign(redact, {
+    uncapped,
+    longestSecret: sortedSecrets[0]?.length ?? 0,
+  });
+}
+
+/** Redacts every string inside a value, keys included, before it is serialised. */
+function deepRedact(redact: Redactor, value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return redact.uncapped(value);
+  if (typeof value !== 'object' || value === null) return value;
+  if (depth >= 16) return '[too deep]';
+  if (Array.isArray(value)) return value.map((item) => deepRedact(redact, item, depth + 1));
+  try {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        redact.uncapped(key),
+        deepRedact(redact, item, depth + 1),
+      ]),
+    );
+  } catch {
+    return '[unprintable]';
+  }
 }
 
 /** A log field as stored: scalars stay, anything else becomes redacted JSON text. */
 function redactField(redact: Redactor, value: unknown): string | number | boolean {
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (typeof value === 'string') return redact(value);
-  let text: string;
-  try {
-    text = JSON.stringify(value) ?? String(value);
-  } catch {
-    text = String(value);
-  }
-  return redact(text);
+  return redact(deepRedact(redact, value));
 }
 
-/** One run log line as the host keeps it: redacted, deep fields flattened (05 §6). */
+const LOG_LEVELS: readonly RunLogLine['level'][] = ['debug', 'info', 'warn', 'error'];
+const NEEDS_USER_REASONS: readonly NeedsUserReason[] = [
+  'signed_out',
+  'challenge',
+  'two_factor',
+  'consent_screen',
+  'unexpected_page',
+  'auth_expired',
+];
+const ERROR_CODE = /^E_[A-Z_]{1,40}$/;
+
+/** One run log line as the host keeps it: level checked, redacted, deep fields flattened. */
 function redactLine(
   redact: Redactor,
   at: string,
@@ -184,10 +265,18 @@ function redactLine(
       : undefined;
   return {
     at,
-    level: message.level,
-    msg: redact(String(message.msg)),
+    level: LOG_LEVELS.includes(message.level) ? message.level : 'info',
+    msg: redact(message.msg),
     ...(fields === undefined ? {} : { fields }),
   };
+}
+
+/** The last STDERR_TAIL characters of stderr, redacted before the cut (a cut never splits a secret). */
+function stderrTail(redact: Redactor, raw: string, truncated: boolean): string {
+  let text = redact.uncapped(raw);
+  // Raw text was cut at its start: drop enough to remove any partial secret left there.
+  if (truncated) text = text.slice(redact.longestSecret);
+  return text.slice(-STDERR_TAIL).trim();
 }
 
 /**
@@ -934,6 +1023,7 @@ export class ConnectorHost {
           },
         });
         let stderr = '';
+        let stderrTruncated = false;
         let settled = false;
         const timers: { deadline?: NodeJS.Timeout } = {};
         const settle = (outcome: RunResult): void => {
@@ -951,7 +1041,13 @@ export class ConnectorHost {
 
         child.stderr.setEncoding('utf8');
         child.stderr.on('data', (chunk: string) => {
-          stderr = (stderr + chunk).slice(-4000);
+          // Keep a little more than the tail: it is redacted before it is cut (stderrTail).
+          stderr += chunk;
+          const keep = STDERR_TAIL + redact.longestSecret;
+          if (stderr.length > keep) {
+            stderr = stderr.slice(-keep);
+            stderrTruncated = true;
+          }
         });
         child.on('error', (error) => {
           settle({
@@ -972,7 +1068,7 @@ export class ConnectorHost {
               status: 'failed',
               startedAt: startedAt.toISOString(),
               code: 'E_RUNTIME',
-              detail: `the run process exited before reporting (${signal ?? `code ${String(code)}`}): ${stderr.trim()}`,
+              detail: `the run process exited before reporting (${signal ?? `code ${String(code)}`}): ${stderrTail(redact, stderr, stderrTruncated)}`,
               retryable: false,
               records: [],
               log: session.log,
@@ -1082,11 +1178,19 @@ export class ConnectorHost {
         });
         return;
       case 'needs_user':
+        // The child's fields are checked at the boundary: a reason decides health, so an
+        // unknown one fails the run; a detail of any other type is carried as text.
+        if (!NEEDS_USER_REASONS.includes(message.reason)) {
+          settle(
+            fail('E_PROTOCOL', 'the run sent needs_user with a reason the host does not know'),
+          );
+          return;
+        }
         settle({
           status: 'needs_user',
           startedAt: started,
           reason: message.reason,
-          detail: message.detail,
+          detail: asText(message.detail),
           retryable: false,
           records: session.records,
           log: session.log,
@@ -1099,8 +1203,10 @@ export class ConnectorHost {
           fail(
             message.code === 'E_AUTH' || session.sawUnauthorized
               ? 'E_AUTH'
-              : (message.code ?? 'E_INVOCATION'),
-            message.message,
+              : typeof message.code === 'string' && ERROR_CODE.test(message.code)
+                ? message.code
+                : 'E_INVOCATION',
+            asText(message.message),
           ),
         );
         return;

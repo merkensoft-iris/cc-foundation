@@ -370,7 +370,7 @@ sequenceDiagram
 3. Idempotency: writes carry `ctx.run.idempotencyKey` (from `idempotencyKey`). The host keeps a 30-day table of completed (binding, action, key) entries and returns the stored output for a repeat, with status `no-op`.
 4. Retries apply only to `idempotent` actions: 3 attempts with backoff of 1, 5 and 25 minutes, and only for network errors, 429 and 5xx.
 5. Syncs run on their schedule in the workspace time zone with ±10 percent jitter. After a failure, backoff doubles up to 6 hours. After sleep or offline time, a sync runs once on wake, not once per missed slot.
-6. Every run writes a `Run` record (03 §5.8) with a redacted log, stored as a blob that `Run.logSha256` references. Every string a run hands back (log lines and fields, error, `needs_user` and health detail, stderr) is redacted of the injected credentials and local paths before the host stores it.
+6. Every run writes a `Run` record (03 §5.8) with a redacted log, stored as a blob that `Run.logSha256` references. Every string a run hands back (log lines and fields, error, `needs_user` and health detail, stderr) is redacted of the injected credentials and local paths before the host stores it. The host checks what a run reports at the boundary: an unknown `needs_user` reason fails the run with `E_PROTOCOL`, an error code that is not `E_*` becomes `E_INVOCATION`, an unknown log level becomes `info`, and any other value is carried as text, so a malformed report is still recorded.
 
 ### 10.3 Health
 
