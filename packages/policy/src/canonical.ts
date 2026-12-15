@@ -10,7 +10,14 @@ function sortKeys(value: unknown): unknown {
   const record = value as Record<string, unknown>;
   const sorted: Record<string, unknown> = {};
   for (const key of Object.keys(record).sort()) {
-    if (record[key] !== undefined) sorted[key] = sortKeys(record[key]);
+    if (record[key] !== undefined) {
+      Object.defineProperty(sorted, key, {
+        value: sortKeys(record[key]),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
   return sorted;
 }

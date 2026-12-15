@@ -28,6 +28,7 @@ export function registerConnectorHandlers(dispatcher: Dispatcher, engine: Policy
       ...(params.reason === undefined ? {} : { reason: params.reason }),
       ...(params.workstream === undefined ? {} : { workstream: params.workstream }),
       ...(params.actionItemId === undefined ? {} : { actionItemId: params.actionItemId }),
+      ...(params.waitSeconds === undefined ? {} : { waitSeconds: params.waitSeconds }),
     }),
   );
 }

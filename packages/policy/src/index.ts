@@ -11,7 +11,7 @@ export const PACKAGE_NAME = '@cc/policy';
 export { canonicalJson, payloadHashOf } from './canonical.js';
 export {
   constraintsMatch,
-  isCcOwnedEvent,
+  isCcOwnedCalendarWrite,
   isTicketRunApproval,
   standingApprovalCovers,
   standingApprovalGrantProblem,
@@ -23,6 +23,7 @@ export { previewPayload } from './preview.js';
 export type {
   BindingId,
   BindingPolicyInfo,
+  CcCalendarEvent,
   ConnectorActionInfo,
   PolicyActor,
   PolicyAgent,

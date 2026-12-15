@@ -14,6 +14,8 @@ export interface PolicyAgent {
   readonly principalName: string;
   readonly scopes: readonly string[];
   readonly workstreamFilter: 'all' | readonly WorkstreamId[];
+  /** May act on sensitive workstreams and items (07 §5); default false. */
+  readonly sensitiveAccess: boolean;
 }
 
 export type PolicyActor = { readonly kind: 'user' } | PolicyAgent;
@@ -23,6 +25,8 @@ export interface ConnectorActionInfo {
   readonly name: string;
   readonly risk: RiskClass;
   readonly confirmation: 'policy' | 'always';
+  /** JSON Schema (draft 2020-12) of the action's input (05 §5); validated before evaluation. */
+  readonly inputSchema?: Record<string, unknown>;
   /** OAuth scopes this action needs; the binding must have been granted every one. */
   readonly requiredOAuthScopes?: readonly string[];
   readonly rateLimit?: {
@@ -42,6 +46,19 @@ export interface BindingPolicyInfo {
   readonly actions: readonly ConnectorActionInfo[];
 }
 
+/**
+ * A CC meeting instance routed to one `(bindingId, calendarId)`, derived by the core from
+ * `meeting_instances` and `meeting_series.calendars` (02 §9.1–§9.3). `eventIds` are the
+ * external event IDs CC has already written and recorded on that instance.
+ */
+export interface CcCalendarEvent {
+  readonly instanceId: string;
+  readonly seriesId: string;
+  readonly bindingId: string;
+  readonly calendarId: string;
+  readonly eventIds: readonly string[];
+}
+
 export interface PolicyOperation {
   /** The local API method, e.g. `connectors.invoke`. */
   readonly method: string;
@@ -56,6 +73,10 @@ export interface PolicyOperation {
   readonly payload: Record<string, unknown>;
   readonly workstreamId?: WorkstreamId;
   readonly actionItemWorkstreamId?: WorkstreamId;
+  /** Privacy of each target workstream, read by the core from `workstreams` (07 §5). */
+  readonly workstreamPrivacy?: Readonly<Record<string, 'normal' | 'sensitive'>>;
+  /** Whether the target action item itself is marked sensitive (03 §5.7). */
+  readonly actionItemSensitive?: boolean;
   /** A step's `confirmation: 'always'` (03 §5.8); can only make the policy stricter. */
   readonly confirmation?: 'policy' | 'always';
   /** Credential actions are confirmed only inside a discovery run (04 §7.2 rule 6). */
@@ -64,7 +85,10 @@ export interface PolicyOperation {
   readonly recentInvocations?: readonly string[];
   /** How many times each standing approval already allowed an action today (`maxPerDay`). */
   readonly approvalUsesToday?: Readonly<Record<string, number>>;
-  readonly workspaceId?: string;
+  /** 64-char lowercase hex SHA-256 of the workspace ID (ADR 0010 decision 1); never the raw ID. */
+  readonly workspaceHash?: string;
+  /** Server-derived CC calendar instances for this workspace (02 §9.2 rule 5, C-02-01). */
+  readonly ccCalendarEvents?: readonly CcCalendarEvent[];
 }
 
 export type PolicyDecision =

@@ -240,16 +240,17 @@ describe('AC-04-05 payload-bound confirmations (04 §7.3, C-04-07)', () => {
     expect(failure.help.join('\n')).toContain(next.id);
     expect(failure.help.join('\n')).toContain(`commandcenter://confirmations/${next.id}`);
 
-    // Approving the new request and editing again fails even when no confirmation ID is passed.
+    // Without a confirmation ID, invoking different text never burns the approved $3,000
+    // request: it gets its own pending request, and $3,000 still sends when its hash matches.
     await ui.approve(next.id, { payloadHash: next.payloadHash });
-    const implicit = await rejection(
-      agent.call('connectors.invoke', {
-        binding: 'gmail-alderwick',
-        action: 'send_draft',
-        input: { ...edited, body: 'Phase one is $2,000.' },
-      }),
-    );
-    expect(implicit.code).toBe('E_PAYLOAD_CHANGED');
+    const other = (await agent.call('connectors.invoke', {
+      binding: 'gmail-alderwick',
+      action: 'send_draft',
+      input: { ...edited, body: 'Phase one is $2,000.' },
+    })) as { status: string; confirmation: ConfirmationRequest['id'] };
+    expect(other.status).toBe('pending_confirmation');
+    expect(other.confirmation).not.toBe(next.id);
+    expect((await getConfirmation(test, next.id)).status).toBe('approved');
     expect(sent).toEqual([]);
     agent.close();
   });

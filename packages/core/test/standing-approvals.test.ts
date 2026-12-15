@@ -7,7 +7,12 @@ import path from 'node:path';
 import { MessageChannel } from 'node:worker_threads';
 
 import { payloadHashOf } from '@cc/policy';
-import type { ConfirmationRequest, MeetingSeries, StandingApproval } from '@cc/schemas';
+import type {
+  ConfirmationRequest,
+  MeetingInstance,
+  MeetingSeries,
+  StandingApproval,
+} from '@cc/schemas';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 
@@ -92,6 +97,91 @@ async function started() {
   return { test, sent, ui, uiIntent };
 }
 
+/**
+ * Materialises a CC meeting series and instance routed to `(bnd_gmail_ald, primary)`, as the
+ * rhythm engine does (02 §9). Ownership comes from these server records, never the caller.
+ */
+function seedCcCalendarEvent(test: TestCore) {
+  const nowIso = test.core.clock.now().toISOString();
+  const workspaceId = test.core.store.read((tx) => tx.list('workspace', { limit: 1 })[0]!.id);
+  const fixture = JSON.parse(
+    fs.readFileSync(
+      path.join(repoRoot(), 'fixtures/records/meeting_series@1/ceo-weekly.json'),
+      'utf8',
+    ),
+  ) as MeetingSeries;
+  const series: MeetingSeries = {
+    ...fixture,
+    workstreamIds: ['ws_ald' as never],
+    calendars: [
+      {
+        bindingId: 'bnd_gmail_ald' as never,
+        calendarId: 'primary',
+        role: 'primary',
+        titleTemplate: '[CC] {{series.name}}',
+        inviteAttendees: false,
+      },
+    ],
+  };
+  const instance: MeetingInstance = {
+    id: 'mtg_m0042' as never,
+    ref: 'M-0042',
+    seriesId: series.id,
+    occurrenceStart: '2026-12-18T09:30:00Z',
+    scheduledStart: '2026-12-18T09:30:00Z',
+    scheduledEnd: '2026-12-18T10:30:00Z',
+    state: 'scheduled',
+    agenda: [],
+    outputs: {
+      decisionIds: [],
+      actionItemIds: [],
+      issueIds: [],
+      riskIds: [],
+      measureValueIds: [],
+      goalIds: [],
+      statusUpdates: [],
+      verifications: [],
+    },
+    calendarEvents: [
+      {
+        bindingId: 'bnd_gmail_ald' as never,
+        calendarId: 'primary',
+        eventId: 'gcal_evt_42',
+        etag: 'etag-1',
+        lastSyncedAt: nowIso,
+      },
+    ],
+    carriedFrom: [],
+    absorbedInstanceIds: [],
+    notes: '',
+    createdAt: nowIso,
+    createdBy: { kind: 'user' },
+    updatedAt: nowIso,
+    updatedBy: { kind: 'user' },
+    version: 1,
+  };
+  test.core.store.command({ actor: { kind: 'user' } }, (tx) => {
+    tx.insert('meeting_series', series);
+    tx.event({ type: 'meeting_series.created', entity: { kind: 'meeting_series', id: series.id } });
+    tx.insert('meeting_instances', instance);
+    tx.event({
+      type: 'meeting_instance.created',
+      entity: { kind: 'meeting_instance', id: instance.id },
+    });
+  });
+  return {
+    series,
+    instance,
+    upsertInput: {
+      calendarId: 'primary',
+      ccInstanceId: instance.id,
+      ccSeriesId: series.id,
+      ccWorkspaceHash: sha256(workspaceId),
+      summary: '[CC] Weekly CEO review',
+    },
+  };
+}
+
 describe('04 §7.4 standing approvals and pre-approved payloads', () => {
   it('C-04-12 approvals.grant is Tier H from the UI; a granted write_external approval allows matching invokes up to maxPerDay until revoked', async () => {
     const { test, sent, ui, uiIntent } = await started();
@@ -112,7 +202,7 @@ describe('04 §7.4 standing approvals and pre-approved payloads', () => {
     };
     expect(granted.approval.id).toMatch(/^sap_/);
 
-    const event = { calendarId: 'primary', ccOwned: true, summary: '[CC] Weekly review' };
+    const { upsertInput: event } = seedCcCalendarEvent(test);
     for (let i = 0; i < 2; i += 1) {
       const result = (await agent.call('connectors.invoke', {
         binding: 'gmail-alderwick',
@@ -136,29 +226,59 @@ describe('04 §7.4 standing approvals and pre-approved payloads', () => {
     agent.close();
   });
 
-  it('04 §7.4 rules 2 and 3 refuse scope-based send_publish and non-calendar destructive grants', async () => {
-    const { test, ui } = await started();
+  it('04 §7.4 rules 2 and 3 refuse scope-based send_publish and non-calendar destructive grants in the handler itself, not only the Tier H preview', async () => {
+    const { test, ui, uiIntent } = await started();
     const expiresAt = new Date(test.core.clock.now().getTime() + 86_400_000).toISOString();
-    const send = await rejection(
-      ui('approvals.grant', {
+    // callAsUser bypasses the UI port's Tier H intent and hits the approvals.grant handler.
+    for (const viaUi of [false, true]) {
+      const call = (params: unknown): Promise<unknown> =>
+        viaUi ? ui('approvals.grant', params) : test.core.callAsUser('approvals.grant', params);
+      const send = await rejection(
+        call({
+          binding: 'gmail-alderwick',
+          action: 'send_draft',
+          risk: 'send_publish',
+          constraints: {},
+          expiresAt,
+        }),
+      );
+      expect(send.code).toBe('E_FORBIDDEN');
+      const destructive = await rejection(
+        call({
+          binding: 'gmail-alderwick',
+          action: 'delete_event',
+          risk: 'destructive',
+          constraints: {},
+          expiresAt,
+        }),
+      );
+      expect(destructive.code).toBe('E_FORBIDDEN');
+      const unscopedDelete = await rejection(
+        call({
+          binding: 'gmail-alderwick',
+          action: 'delete_event',
+          risk: 'destructive',
+          constraints: { calendarId: 'primary' },
+          expiresAt,
+        }),
+      );
+      expect(unscopedDelete.code).toBe('E_FORBIDDEN');
+      const wrongRiskParams = {
         binding: 'gmail-alderwick',
         action: 'send_draft',
-        risk: 'send_publish',
+        risk: 'write_external',
         constraints: {},
         expiresAt,
-      }),
-    );
-    expect(send.code).toBe('E_FORBIDDEN');
-    const destructive = await rejection(
-      ui('approvals.grant', {
-        binding: 'gmail-alderwick',
-        action: 'send_draft',
-        risk: 'destructive',
-        constraints: {},
-        expiresAt,
-      }),
-    );
-    expect(destructive.code).toBe('E_FORBIDDEN');
+      };
+      if (viaUi) {
+        const intent = await uiIntent('approvals.grant', wrongRiskParams);
+        const wrongRisk = await rejection(test.core.approveIntent(intent.id, intent.payloadHash));
+        expect(wrongRisk.code).toBe('E_USAGE');
+      } else {
+        const wrongRisk = await rejection(call(wrongRiskParams));
+        expect(wrongRisk.code).toBe('E_USAGE');
+      }
+    }
   });
 
   it('C-04-07 a pre-approved payload hash sends that exact draft without a prompt, and edited text still prompts', async () => {
@@ -206,6 +326,13 @@ describe('04 §7.4 standing approvals and pre-approved payloads', () => {
     await expect(test.core.approveIntent(intent.id, intent.payloadHash)).rejects.toMatchObject({
       code: 'E_USAGE',
     });
+    const blank = await uiIntent('confirmations.approve', {
+      id: pending.confirmation,
+      decisionNote: '   ',
+    });
+    await expect(test.core.approveIntent(blank.id, blank.payloadHash)).rejects.toMatchObject({
+      code: 'E_USAGE',
+    });
     expect(sent).toHaveLength(0);
 
     const confirmed = await uiIntent('confirmations.approve', {
@@ -220,32 +347,10 @@ describe('04 §7.4 standing approvals and pre-approved payloads', () => {
 
   it('02 §9.2 rule 5 approving a calendar batch creates a CC-owned, no-attendee standing approval on that calendar', async () => {
     const { test, sent } = await started();
+    const { series, upsertInput } = seedCcCalendarEvent(test);
     const nowIso = test.core.clock.now().toISOString();
     const tomorrowIso = new Date(test.core.clock.now().getTime() + 86_400_000).toISOString();
     test.core.store.command({ actor: { kind: 'user' } }, (tx) => {
-      const fixture = JSON.parse(
-        fs.readFileSync(
-          path.join(repoRoot(), 'fixtures/records/meeting_series@1/ceo-weekly.json'),
-          'utf8',
-        ),
-      ) as MeetingSeries;
-      const series: MeetingSeries = {
-        ...fixture,
-        calendars: [
-          {
-            bindingId: 'bnd_gmail_ald' as never,
-            calendarId: 'primary',
-            role: 'primary',
-            titleTemplate: '[CC] {{series.name}}',
-            inviteAttendees: false,
-          },
-        ],
-      };
-      tx.insert('meeting_series', series);
-      tx.event({
-        type: 'meeting_series.created',
-        entity: { kind: 'meeting_series', id: series.id },
-      });
       tx.insert('confirmations', {
         id: 'cfm_01KA0000000000000000000001',
         createdAt: nowIso,
@@ -292,13 +397,13 @@ describe('04 §7.4 standing approvals and pre-approved payloads', () => {
     const owned = (await agent.call('connectors.invoke', {
       binding: 'gmail-alderwick',
       action: 'upsert_event',
-      input: { calendarId: 'primary', ccOwned: true, summary: '[CC] Weekly CEO review' },
+      input: upsertInput,
     })) as { status: string };
     expect(owned.status).toBe('ok');
     const external = (await agent.call('connectors.invoke', {
       binding: 'gmail-alderwick',
       action: 'upsert_event',
-      input: { calendarId: 'primary', ccOwned: false, summary: 'Client call' },
+      input: { calendarId: 'primary', ccOwned: true, summary: 'Client call' },
     })) as { status: string };
     expect(external.status).toBe('pending_confirmation');
     expect(sent).toHaveLength(1);

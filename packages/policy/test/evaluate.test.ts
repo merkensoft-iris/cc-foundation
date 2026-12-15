@@ -53,7 +53,19 @@ const AGENT: PolicyAgent = {
   principalName: 'claude-code',
   scopes: ['read', 'connectors:read', 'connectors:invoke'],
   workstreamFilter: 'all',
+  sensitiveAccess: false,
 };
+
+const WORKSPACE_HASH = sha256('wsp_main');
+const CC_EVENTS = [
+  {
+    instanceId: 'mtg_m0042',
+    seriesId: 'ser_ceo_weekly',
+    bindingId: 'bnd_gcal_main',
+    calendarId: 'primary',
+    eventIds: ['gcal_evt_42'],
+  },
+];
 
 function approval(overrides: Partial<StandingApproval>): StandingApproval {
   return {
@@ -79,9 +91,20 @@ function op(overrides: Partial<PolicyOperation>): PolicyOperation {
     binding: GCAL,
     action: 'list_events',
     payload: {},
+    workstreamPrivacy: { ws_ald: 'normal', ws_qlm: 'normal', ws_private: 'sensitive' },
+    workspaceHash: WORKSPACE_HASH,
+    ccCalendarEvents: CC_EVENTS,
     ...overrides,
   };
 }
+
+const OWNED_UPSERT = {
+  calendarId: 'primary',
+  ccInstanceId: 'mtg_m0042',
+  ccSeriesId: 'ser_ceo_weekly',
+  ccWorkspaceHash: WORKSPACE_HASH,
+  attendees: [],
+};
 
 describe('04 §7.2 evaluation order: the first rule that decides wins', () => {
   it('1. human-only beats missing scope; 2. missing scope beats workstream filter', () => {
@@ -114,6 +137,84 @@ describe('04 §7.2 evaluation order: the first rule that decides wins', () => {
       sha256,
     );
     expect(filtered).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
+
+    // Naming an allowed workstream never overrides the binding's own workstreams (04 §7.2 rule 3).
+    const overridden = evaluatePolicy(
+      op({
+        actor: { ...AGENT, workstreamFilter: ['ws_qlm'] },
+        workstreamId: 'ws_qlm',
+        action: 'send_draft',
+      }),
+      [],
+      sha256,
+    );
+    expect(overridden).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
+
+    // On a binding serving ws_ald and ws_qlm, naming ws_qlm still checks ws_ald too (H2).
+    const shared: BindingPolicyInfo = { ...GCAL, workstreamIds: ['ws_ald', 'ws_qlm'] };
+    expect(
+      evaluatePolicy(
+        op({
+          actor: { ...AGENT, workstreamFilter: ['ws_qlm'] },
+          binding: shared,
+          workstreamId: 'ws_qlm',
+          action: 'send_draft',
+        }),
+        [],
+        sha256,
+      ),
+    ).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
+    expect(
+      evaluatePolicy(
+        op({
+          actor: { ...AGENT, workstreamFilter: ['ws_ald', 'ws_qlm'] },
+          binding: shared,
+          workstreamId: 'ws_qlm',
+          action: 'send_draft',
+        }),
+        [],
+        sha256,
+      ),
+    ).toMatchObject({ kind: 'confirm', risk: 'send_publish' });
+
+    // A named workstream the binding does not serve is refused even for workstreamFilter 'all'.
+    const unserved = evaluatePolicy(
+      op({ workstreamId: 'ws_qlm', action: 'send_draft' }),
+      [],
+      sha256,
+    );
+    expect(unserved).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
+
+    // Sensitive workstreams (and sensitive items) need sensitiveAccess even when filter is 'all'.
+    const sensitiveBinding: BindingPolicyInfo = { ...GCAL, workstreamIds: ['ws_private'] };
+    expect(
+      evaluatePolicy(op({ binding: sensitiveBinding, action: 'send_draft' }), [], sha256),
+    ).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
+    expect(
+      evaluatePolicy(
+        op({
+          actor: { ...AGENT, sensitiveAccess: true },
+          binding: sensitiveBinding,
+          action: 'send_draft',
+        }),
+        [],
+        sha256,
+      ),
+    ).toMatchObject({ kind: 'confirm', risk: 'send_publish' });
+    expect(
+      evaluatePolicy(
+        op({
+          action: 'send_draft',
+          actionItemWorkstreamId: 'ws_private',
+          actionItemSensitive: true,
+        }),
+        [],
+        sha256,
+      ),
+    ).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
+    expect(
+      evaluatePolicy(op({ action: 'send_draft', workstreamId: 'ws_unknown' }), [], sha256),
+    ).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
 
     const rateLimited = ACTIONS.map((action) =>
       action.name === 'upsert_event' ? { ...action, rateLimit: { perMinute: 1 } } : action,
@@ -151,7 +252,7 @@ describe('04 §7.2 evaluation order: the first rule that decides wins', () => {
   });
 
   it('7. confirmation: always (step, binding override or manifest) turns an allowed risk into confirm', () => {
-    const payload = { calendarId: 'primary', ccOwned: true };
+    const payload = OWNED_UPSERT;
     const standing = approval({ constraints: { calendarId: 'primary', ccOwnedOnly: true } });
     expect(
       evaluatePolicy(op({ action: 'upsert_event', payload }), [standing], sha256),
@@ -191,11 +292,7 @@ describe('04 §7.1 and §7.4 risk classes and standing approvals', () => {
   });
 
   it('write_external requires a standing approval whose constraints all hold, within maxPerDay and expiry', () => {
-    const payload = {
-      calendarId: 'primary',
-      ccOwned: true,
-      attendees: [],
-    };
+    const payload = OWNED_UPSERT;
     const standing = approval({
       constraints: { calendarId: 'primary', ccOwnedOnly: true, noAttendees: true, maxPerDay: 2 },
     });
@@ -205,11 +302,23 @@ describe('04 §7.1 and §7.4 risk classes and standing approvals', () => {
     expect(
       evaluatePolicy(op({ action: 'upsert_event', payload }), [standing], sha256),
     ).toMatchObject({ kind: 'allow', approvalId: standing.id });
-    // Attendees, another calendar, a non-CC event, a spent daily quota or an expired approval do not match.
+    // Attendees, another calendar, an unknown instance, caller-asserted ownership, another
+    // workspace's hash, a spent daily quota or an expired approval never match.
     for (const changed of [
       { ...payload, attendees: [{ email: 'guest@example.invalid' }] },
       { ...payload, calendarId: 'other' },
-      { ...payload, ccOwned: false },
+      { ...payload, ccInstanceId: 'mtg_unknown' },
+      { ...payload, ccSeriesId: 'ser_other' },
+      { ...payload, ccWorkspaceHash: sha256('wsp_other') },
+      { calendarId: 'primary', ccOwned: true, attendees: [] },
+      { calendarId: 'primary', cc_ws: 'wsp_main', attendees: [] },
+      {
+        calendarId: 'primary',
+        extendedProperties: { private: { cc_ws: WORKSPACE_HASH } },
+        attendees: [],
+      },
+      { ...payload, event: { attendees: [{ email: 'guest@example.invalid' }] } },
+      { ...payload, event: { calendarId: 'primary' } },
     ]) {
       expect(
         evaluatePolicy(op({ action: 'upsert_event', payload: changed }), [standing], sha256),
@@ -298,6 +407,16 @@ describe('04 §7.1 and §7.4 risk classes and standing approvals', () => {
       { ...valid, labels: ['cc:approved'] },
       { ...valid, repo: 'example/other' },
       { ...valid, issueTemplate: 'bug_report' },
+      // Alias keys or a second conflicting key never pass (04 §7.4 rule 5).
+      { ...valid, repository: 'someone/else' },
+      { ...valid, template: 'connector-request' },
+      {
+        repo: 'example/engine',
+        repository: 'someone/else',
+        labels: ['cc:request'],
+        template: 'connector-request',
+      },
+      { repository: 'example/engine', labels: ['cc:request'], template: 'connector-request' },
     ]) {
       expect(
         evaluatePolicy(
@@ -320,12 +439,12 @@ describe('04 §7.1 and §7.4 risk classes and standing approvals', () => {
       risk: 'destructive',
       constraints: { ccOwnedOnly: true, calendarId: 'primary' },
     });
+    // By CC instance, or by an event ID CC recorded on that instance (02 §9.1, ADR 0010).
     expect(
       evaluatePolicy(
         op({
           action: 'delete_event',
-          payload: { calendarId: 'primary', extendedProperties: { cc_ws: 'wsp_main' } },
-          workspaceId: 'wsp_main',
+          payload: { calendarId: 'primary', ccInstanceId: 'mtg_m0042' },
         }),
         [calendarDelete],
         sha256,
@@ -335,13 +454,30 @@ describe('04 §7.1 and §7.4 risk classes and standing approvals', () => {
       evaluatePolicy(
         op({
           action: 'delete_event',
-          payload: { calendarId: 'primary', extendedProperties: { cc_ws: 'wsp_other' } },
-          workspaceId: 'wsp_main',
+          payload: { calendarId: 'primary', eventId: 'gcal_evt_42' },
         }),
         [calendarDelete],
         sha256,
       ),
-    ).toMatchObject({ kind: 'confirm' });
+    ).toMatchObject({ kind: 'allow' });
+    for (const payload of [
+      { calendarId: 'primary', eventId: 'users-dentist-appointment', ccOwned: true },
+      { calendarId: 'primary', ccInstanceId: 'mtg_unknown' },
+      { calendarId: 'primary', eventId: 'gcal_evt_42', event: { calendarId: 'primary' } },
+      {
+        calendarId: 'primary',
+        eventId: 'gcal_evt_42',
+        extendedProperties: { private: { cc_ws: sha256('wsp_other') } },
+      },
+      {
+        calendarId: 'primary',
+        extendedProperties: { private: { cc_ws: WORKSPACE_HASH } },
+      },
+    ]) {
+      expect(
+        evaluatePolicy(op({ action: 'delete_event', payload }), [calendarDelete], sha256),
+      ).toMatchObject({ kind: 'confirm', risk: 'destructive' });
+    }
   });
 
   it('credential confirms only inside discovery; financial always denies', () => {
@@ -395,5 +531,12 @@ describe('04 §7.1 and §7.4 risk classes and standing approvals', () => {
     const b = { a: { c: 2, d: [3, { e: 4, f: 5 }] }, b: 1 };
     expect(canonicalJson(a)).toBe(canonicalJson(b));
     expect(payloadHashOf(a, sha256)).toBe(payloadHashOf(b, sha256));
+  });
+
+  it('canonicalJson keeps an own __proto__ member so distinct payloads never share a hash', () => {
+    const withProto = JSON.parse('{"__proto__":{"role":"admin"},"b":2}') as Record<string, unknown>;
+    const without = { b: 2 };
+    expect(canonicalJson(withProto)).toBe('{"__proto__":{"role":"admin"},"b":2}');
+    expect(payloadHashOf(withProto, sha256)).not.toBe(payloadHashOf(without, sha256));
   });
 });

@@ -73,7 +73,7 @@ export interface CreateConfirmationInput {
 }
 
 /** Marks pending rows whose expiry has passed as `expired`, each with its event. */
-function expireDue(store: Store, clock: Clock, onlyId?: string): void {
+export function expireDueConfirmations(store: Store, clock: Clock, onlyId?: string): void {
   const nowMs = clock.now().getTime();
   const nowIso = clock.now().toISOString();
   store.command({ actor: { kind: 'system', component: 'scheduler' } }, (tx) => {
@@ -115,7 +115,7 @@ export function readConfirmation(store: Store, clock: Clock, id: string): Confir
     ]);
   }
   if (row.status === 'pending' && Date.parse(row.expiresAt) <= clock.now().getTime()) {
-    expireDue(store, clock, id);
+    expireDueConfirmations(store, clock, id);
   }
   const current = store.read((tx) => tx.get('confirmations', id)) ?? row;
   return confirmationFromRow(current);
@@ -126,7 +126,7 @@ export function listConfirmations(
   clock: Clock,
   filter: ConfirmationListFilter,
 ): { confirmations: ConfirmationRequest[]; total: number } {
-  expireDue(store, clock);
+  expireDueConfirmations(store, clock);
   return store.read((tx) => {
     const matches = tx
       .list('confirmations')
@@ -149,7 +149,7 @@ export function createConfirmation(
   clock: Clock,
   input: CreateConfirmationInput,
 ): { confirmation: ConfirmationRequest; created: boolean } {
-  expireDue(store, clock);
+  expireDueConfirmations(store, clock);
   const nowIso = clock.now().toISOString();
   const payloadHash = payloadHashOf(input.payload, sha256);
   const existing = store.read((tx) =>
@@ -221,7 +221,10 @@ export function approveConfirmation(
   if (input.payloadHash !== undefined && input.payloadHash !== payloadHash) {
     throw payloadChangedError(current.id, input.payloadHash, payloadHash);
   }
-  if (subjectRisk(current.subject) === 'destructive' && input.decisionNote === undefined) {
+  if (
+    subjectRisk(current.subject) === 'destructive' &&
+    (input.decisionNote === undefined || input.decisionNote.trim().length === 0)
+  ) {
     throw new PayloadUsageError(
       'a destructive action needs a typed reason in decisionNote (04 §7.2 rule 6)',
     );

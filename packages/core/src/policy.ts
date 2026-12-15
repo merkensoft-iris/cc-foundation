@@ -1,12 +1,14 @@
 /**
  * The core's Policy Engine (04 §7, C-04-01, C-05-02, C-04-07):
  * - reads the binding's installed manifest actions from `ConnectorCatalog` (the Connector Host
- *   of P2-02 supplies it; tests supply fixture manifests);
- * - evaluates every invoke through `@cc/policy` in the order of 04 §7.2;
+ *   of P2-02 supplies it; tests supply fixture manifests) and validates `input` against the
+ *   action's `inputSchema` before evaluating (05 §5, §10.1);
+ * - evaluates every invoke through `@cc/policy` in the order of 04 §7.2, with server-derived
+ *   workstream privacy, workspace hash and CC-owned calendar events;
  * - records every non-`read` evaluation as a `policy.evaluated` domain event;
  * - turns `confirm` into a payload-bound `ConfirmationRequest`, and consumes an approved
- *   confirmation once, refusing a changed payload with `E_PAYLOAD_CHANGED` and a new
- *   confirmation request (AC-04-05).
+ *   confirmation once after its run succeeds, refusing a changed payload on a named
+ *   confirmation with `E_PAYLOAD_CHANGED` and a new confirmation request (AC-04-05).
  */
 import { createHash } from 'node:crypto';
 
@@ -15,6 +17,7 @@ import {
   evaluatePolicy,
   payloadHashOf,
   type BindingPolicyInfo,
+  type CcCalendarEvent,
   type ConnectorActionInfo,
   type PolicyDecision,
   type WorkstreamId,
@@ -27,7 +30,8 @@ import type {
   Scope,
   StandingApproval,
 } from '@cc/schemas';
-import type { Store } from '@cc/store';
+import type { ReadTx, Store } from '@cc/store';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 
 import type { Clock } from './clock.js';
 import {
@@ -41,10 +45,14 @@ import {
 } from './confirmations.js';
 import type { HandlerContext } from './dispatch.js';
 import { CoreError } from './errors.js';
-import { findWorkstream, Visibility } from './handlers/common.js';
+import { findWorkstream, notFound, Visibility } from './handlers/common.js';
+import { seesActionItem } from './policy-visibility.js';
 import type { BindingRow } from './store-records.js';
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/** How often `connectors.invoke` with `waitSeconds` re-reads a pending confirmation. */
+export const INVOKE_WAIT_POLL_MS = 1000;
 
 /** The installed manifest and granted permissions of one binding (05 §5, §9). */
 export type ConnectorCatalog = (binding: BindingRow) => BindingPolicyInfo | undefined;
@@ -78,6 +86,7 @@ export interface InvokeParams {
   readonly reason?: string;
   readonly workstream?: string;
   readonly actionItemId?: ConfirmationRequest['actionItemId'];
+  readonly waitSeconds?: number;
 }
 
 export interface InvokeResult {
@@ -96,6 +105,27 @@ export interface PolicyEngineOptions {
   readonly catalog?: ConnectorCatalog;
   readonly executor?: ConnectorActionExecutor;
   readonly ttlMs?: number;
+}
+
+type InputValidator = (value: unknown) => string[];
+
+function compileInputSchema(schema: Record<string, unknown>): InputValidator {
+  const ajv = new Ajv2020({
+    allErrors: true,
+    strict: true,
+    allowUnionTypes: true,
+    validateFormats: false,
+    code: { optimize: false },
+  });
+  const validate = ajv.compile(schema);
+  return (value) => {
+    if (validate(value)) return [];
+    const issues = (validate.errors ?? []).map(
+      (error) =>
+        `${error.instancePath === '' ? '(root)' : error.instancePath.slice(1).replaceAll('/', '.')}: ${error.message ?? 'invalid'} (JSON Schema)`,
+    );
+    return [...new Set(issues)];
+  };
 }
 
 function rowOf(store: Store, ref: string): BindingRow | undefined {
@@ -127,12 +157,43 @@ function uninstalledManifest(row: BindingRow): BindingPolicyInfo {
   };
 }
 
+/** CC meeting instances routed to each bound calendar, from the core's own records (02 §9). */
+function ccCalendarEventsOf(tx: ReadTx): CcCalendarEvent[] {
+  const seriesById = new Map(
+    tx.list('meeting_series').map((series) => [series.id as string, series]),
+  );
+  return tx.list('meeting_instances').flatMap((instance) => {
+    const series = seriesById.get(instance.seriesId);
+    if (series === undefined) return [];
+    return series.calendars.map((calendar) => ({
+      instanceId: instance.id as string,
+      seriesId: instance.seriesId as string,
+      bindingId: calendar.bindingId as string,
+      calendarId: calendar.calendarId,
+      eventIds: instance.calendarEvents
+        .filter(
+          (event) =>
+            event.bindingId === calendar.bindingId && event.calendarId === calendar.calendarId,
+        )
+        .map((event) => event.eventId),
+    }));
+  });
+}
+
+function sameRequester(a: Actor, b: Actor): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'agent' && b.kind === 'agent') return a.principalId === b.principalId;
+  if (a.kind === 'system' && b.kind === 'system') return a.component === b.component;
+  return true;
+}
+
 export class PolicyEngine {
   readonly #store: Store;
   readonly #clock: Clock;
   readonly #catalog: ConnectorCatalog;
   readonly #executor: ConnectorActionExecutor | undefined;
   readonly #ttlMs: number | undefined;
+  readonly #validators = new WeakMap<Record<string, unknown>, InputValidator>();
 
   constructor(options: PolicyEngineOptions) {
     this.#store = options.store;
@@ -146,6 +207,13 @@ export class PolicyEngine {
   binding(ref: string): BindingPolicyInfo | undefined {
     const row = rowOf(this.#store, ref);
     return row === undefined ? undefined : (this.#catalog(row) ?? uninstalledManifest(row));
+  }
+
+  /** The workstreams a binding serves, for visibility filtering of policy records (07 §5). */
+  bindingWorkstreams(bindingId: string): readonly string[] | undefined {
+    const row = rowOf(this.#store, bindingId);
+    if (row === undefined) return undefined;
+    return (this.#catalog(row) ?? uninstalledManifest(row)).workstreamIds;
   }
 
   /** Every binding's manifest actions, or one binding's (for `connectors.actions`). */
@@ -169,6 +237,32 @@ export class PolicyEngine {
         risk: action.risk,
       }));
     });
+  }
+
+  #validateInput(action: ConnectorActionInfo, payload: Record<string, unknown>): void {
+    const schema = action.inputSchema;
+    if (schema === undefined) return;
+    let validator = this.#validators.get(schema);
+    if (validator === undefined) {
+      try {
+        validator = compileInputSchema(schema);
+      } catch (error) {
+        throw new CoreError(
+          'E_PERMISSION',
+          `action ${action.name} has an invalid inputSchema in its installed manifest`,
+          [error instanceof Error ? error.message : String(error)],
+        );
+      }
+      this.#validators.set(schema, validator);
+    }
+    const issues = validator(payload);
+    if (issues.length > 0) {
+      throw new CoreError(
+        'E_USAGE',
+        `input for ${action.name} does not match its inputSchema: ${issues.join('; ')}`,
+        [`See the inputSchema of ${action.name} in its connector manifest (05 §5)`],
+      );
+    }
   }
 
   #standingApprovals(): readonly StandingApproval[] {
@@ -217,13 +311,18 @@ export class PolicyEngine {
       readonly payload: Record<string, unknown>;
       readonly workstreamId?: WorkstreamId;
       readonly actionItemWorkstreamId?: WorkstreamId;
+      readonly workstreamPrivacy?: Readonly<Record<string, 'normal' | 'sensitive'>>;
+      readonly actionItemSensitive?: boolean;
       readonly confirmation?: 'policy' | 'always';
       readonly inDiscoveryRun?: boolean;
     },
   ): { decision: PolicyDecision; payloadHash: string; risk: ConnectorActionInfo['risk'] | 'read' } {
     const bindingId = input.binding?.bindingId;
     const { approvalUsesToday, recentInvocations } = this.#usage(bindingId, input.action);
-    const workspaceId = this.#store.read((tx) => tx.list('workspace', { limit: 1 })[0]?.id);
+    const snapshot = this.#store.read((tx) => ({
+      workspaceId: tx.list('workspace', { limit: 1 })[0]?.id,
+      ccCalendarEvents: ccCalendarEventsOf(tx),
+    }));
     const now = this.#clock.now().toISOString();
     const decision = evaluatePolicy(
       {
@@ -239,6 +338,7 @@ export class PolicyEngine {
                 principalName: context.principal.name,
                 scopes: context.principal.scopes,
                 workstreamFilter: context.principal.workstreamFilter,
+                sensitiveAccess: context.principal.sensitiveAccess,
               },
         now,
         ...(input.binding === undefined ? {} : { binding: input.binding }),
@@ -248,11 +348,20 @@ export class PolicyEngine {
         ...(input.actionItemWorkstreamId === undefined
           ? {}
           : { actionItemWorkstreamId: input.actionItemWorkstreamId }),
+        ...(input.workstreamPrivacy === undefined
+          ? {}
+          : { workstreamPrivacy: input.workstreamPrivacy }),
+        ...(input.actionItemSensitive === undefined
+          ? {}
+          : { actionItemSensitive: input.actionItemSensitive }),
         ...(input.confirmation === undefined ? {} : { confirmation: input.confirmation }),
         ...(input.inDiscoveryRun === undefined ? {} : { inDiscoveryRun: input.inDiscoveryRun }),
         recentInvocations,
         approvalUsesToday,
-        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(snapshot.workspaceId === undefined
+          ? {}
+          : { workspaceHash: sha256(snapshot.workspaceId) }),
+        ccCalendarEvents: snapshot.ccCalendarEvents,
       },
       this.#standingApprovals(),
       sha256,
@@ -296,31 +405,67 @@ export class PolicyEngine {
    * `connectors.invoke` (05 §10.1, 04 §7.2 and §7.3):
    * - `deny` throws the rule's error;
    * - `confirm` returns `pending_confirmation` with the idempotent request, unless an approved
-   *   confirmation for the exact payload hash is consumed;
-   * - an approved confirmation presented with a changed payload fails `E_PAYLOAD_CHANGED` and
-   *   creates a new confirmation request (AC-04-05).
+   *   confirmation for this exact payload hash and requester is run and consumed;
+   * - a named approved confirmation presented with a changed payload fails `E_PAYLOAD_CHANGED`
+   *   and creates a new confirmation request (AC-04-05); an unnamed invoke never consumes an
+   *   approval made for another payload.
    */
   async invoke(context: HandlerContext, params: InvokeParams): Promise<InvokeResult> {
     const payload = params.input ?? {};
+    if (params.reason !== undefined && params.reason.trim().length === 0) {
+      throw new CoreError('E_USAGE', 'reason must not be blank', [
+        'Pass a non-empty typed reason for a destructive action',
+      ]);
+    }
     const row = rowOf(this.#store, params.binding);
     const binding =
       row === undefined ? undefined : (this.#catalog(row) ?? uninstalledManifest(row));
     const label = binding?.label ?? params.binding;
+    const manifestAction = binding?.actions.find((entry) => entry.name === params.action);
+    if (manifestAction !== undefined) this.#validateInput(manifestAction, payload);
 
-    const { workstreamId, actionItemWorkstreamId } = this.#store.read((tx) => {
+    const target = this.#store.read((tx) => {
       const visibility = new Visibility(tx, context);
       const workstreamId =
         params.workstream === undefined
           ? undefined
           : findWorkstream(tx, visibility, params.workstream).id;
-      const item =
-        params.actionItemId === undefined ? undefined : tx.get('action_items', params.actionItemId);
-      if (params.actionItemId !== undefined && item === undefined) {
-        throw new CoreError('E_NOT_FOUND', `no action item ${params.actionItemId}`, [
-          'Run `cc-axi items list` to find one',
-        ]);
+      let actionItemWorkstreamId: WorkstreamId | undefined;
+      let actionItemSensitive = false;
+      let confirmation: 'policy' | 'always' | undefined;
+      if (params.actionItemId !== undefined) {
+        const item = tx.get('action_items', params.actionItemId);
+        if (item === undefined || !seesActionItem(visibility, context, item)) {
+          throw notFound('action item', params.actionItemId, 'cc-axi items list');
+        }
+        actionItemWorkstreamId = item.workstreamId;
+        actionItemSensitive = item.privacy === 'sensitive';
+        const step = item.execution.steps.find(
+          (entry) =>
+            entry.performer.kind === 'connector' &&
+            binding !== undefined &&
+            entry.performer.bindingId === binding.bindingId &&
+            entry.performer.action === params.action,
+        );
+        if (step?.confirmation === 'always') confirmation = 'always';
       }
-      return { workstreamId, actionItemWorkstreamId: item?.workstreamId };
+      const ids = new Set<string>([
+        ...(binding?.workstreamIds ?? []),
+        ...(workstreamId === undefined ? [] : [workstreamId as string]),
+        ...(actionItemWorkstreamId === undefined ? [] : [actionItemWorkstreamId as string]),
+      ]);
+      const workstreamPrivacy: Record<string, 'normal' | 'sensitive'> = {};
+      for (const id of ids) {
+        const workstream = tx.get('workstreams', id);
+        if (workstream !== undefined) workstreamPrivacy[id] = workstream.privacy;
+      }
+      return {
+        workstreamId,
+        actionItemWorkstreamId,
+        actionItemSensitive,
+        confirmation,
+        workstreamPrivacy,
+      };
     });
 
     const { decision, payloadHash, risk } = this.evaluate(context, {
@@ -330,8 +475,13 @@ export class PolicyEngine {
       ...(binding === undefined ? {} : { binding }),
       action: params.action,
       payload,
-      ...(workstreamId === undefined ? {} : { workstreamId }),
-      ...(actionItemWorkstreamId === undefined ? {} : { actionItemWorkstreamId }),
+      ...(target.workstreamId === undefined ? {} : { workstreamId: target.workstreamId }),
+      ...(target.actionItemWorkstreamId === undefined
+        ? {}
+        : { actionItemWorkstreamId: target.actionItemWorkstreamId }),
+      workstreamPrivacy: target.workstreamPrivacy,
+      actionItemSensitive: target.actionItemSensitive,
+      ...(target.confirmation === undefined ? {} : { confirmation: target.confirmation }),
     });
 
     if (decision.kind === 'deny') {
@@ -357,47 +507,61 @@ export class PolicyEngine {
     }
 
     if (decision.kind === 'confirm') {
-      const approved = named ?? this.#latestApproved(binding.bindingId, params.action);
-      if (approved !== undefined && approved.status === 'approved') {
-        if (approved.payloadHash === payloadHash) {
-          consumeConfirmation(this.#store, this.#clock, approved.id, context.actor);
-          return this.#run(context, binding, params, payload, approved.id);
+      if (named !== undefined) {
+        if (named.status === 'pending') {
+          if (named.payloadHash === payloadHash) {
+            return this.#waitForDecision(context, binding, params, payload, named);
+          }
+          const next = this.#request(context, binding, params, payload, risk);
+          throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
         }
-        // AC-04-05: the approved draft's text changed before sending. The old approval is
-        // single-use and cannot send the new text; ask for a new confirmation.
-        consumeConfirmation(this.#store, this.#clock, approved.id, context.actor);
-        const next = this.#request(context, binding, params, payload, risk);
-        throw payloadChangedError(approved.id, approved.payloadHash, payloadHash, next.id);
+        this.#assertSameRisk(named, manifestAction);
+        if (named.payloadHash !== payloadHash) {
+          // AC-04-05: a named approved confirmation cannot send changed text.
+          consumeConfirmation(this.#store, this.#clock, named.id, context.actor);
+          const next = this.#request(context, binding, params, payload, risk);
+          throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
+        }
+        return this.#runApprovedPayload(context, binding, params, named, manifestAction);
       }
-      if (named !== undefined && named.status === 'pending') {
+
+      // No confirmation ID named: only an approval for this exact payload hash and requester
+      // may run; an approval for another payload is left untouched (04 §7.3 rule 2).
+      const approved = this.#approvedForHash(
+        binding.bindingId,
+        params.action,
+        payloadHash,
+        context.actor,
+      );
+      if (
+        approved !== undefined &&
+        (manifestAction === undefined ||
+          approved.subject.kind !== 'connector_action' ||
+          approved.subject.risk === manifestAction.risk)
+      ) {
+        return this.#runApprovedPayload(context, binding, params, approved, manifestAction);
+      }
+      const request = this.#request(context, binding, params, payload, risk);
+      return this.#waitForDecision(context, binding, params, payload, request);
+    }
+
+    if (named !== undefined) {
+      if (named.status === 'pending') {
         if (named.payloadHash === payloadHash) {
-          return {
-            binding: label,
-            action: params.action,
-            status: 'pending_confirmation',
-            confirmation: named.id,
-            expires: named.expiresAt,
-          };
+          return this.#pending(binding.label, params.action, named);
         }
         const next = this.#request(context, binding, params, payload, risk);
         throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
       }
-      const request = this.#request(context, binding, params, payload, risk);
-      return {
-        binding: label,
-        action: params.action,
-        status: 'pending_confirmation',
-        confirmation: request.id,
-        expires: request.expiresAt,
-      };
+      this.#assertSameRisk(named, manifestAction);
+      if (named.payloadHash !== payloadHash) {
+        consumeConfirmation(this.#store, this.#clock, named.id, context.actor);
+        const next = this.#request(context, binding, params, payload, risk);
+        throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
+      }
+      return this.#runApprovedPayload(context, binding, params, named, manifestAction);
     }
-
-    if (named !== undefined && named.status === 'approved' && named.payloadHash !== payloadHash) {
-      consumeConfirmation(this.#store, this.#clock, named.id, context.actor);
-      const next = this.#request(context, binding, params, payload, risk);
-      throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
-    }
-    return this.#run(context, binding, params, payload, named?.id);
+    return this.#run(context, binding, params, payload, undefined);
   }
 
   #isFor(request: ConfirmationRequest, binding: BindingPolicyInfo, action: string): boolean {
@@ -408,9 +572,25 @@ export class PolicyEngine {
     );
   }
 
-  #latestApproved(
+  #assertSameRisk(request: ConfirmationRequest, action: ConnectorActionInfo | undefined): void {
+    if (
+      action !== undefined &&
+      request.subject.kind === 'connector_action' &&
+      request.subject.risk !== action.risk
+    ) {
+      throw new CoreError(
+        'E_CONFLICT',
+        `the risk of ${action.name} changed from ${request.subject.risk} to ${action.risk} after confirmation ${request.id} was created`,
+        ['Invoke the action again so the Policy Engine confirms it at its current risk (04 §7.2)'],
+      );
+    }
+  }
+
+  #approvedForHash(
     bindingId: BindingPolicyInfo['bindingId'],
     action: string,
+    payloadHash: string,
+    actor: Actor,
   ): ConfirmationRequest | undefined {
     const row = this.#store.read((tx) =>
       tx
@@ -418,6 +598,8 @@ export class PolicyEngine {
         .filter(
           (entry) =>
             entry.status === 'approved' &&
+            entry.payloadHash === payloadHash &&
+            sameRequester(entry.requestedBy, actor) &&
             entry.subject.kind === 'connector_action' &&
             entry.subject.bindingId === bindingId &&
             entry.subject.action === action,
@@ -456,10 +638,9 @@ export class PolicyEngine {
   /**
    * Runs an approved confirmation's stored payload once (04 §7.3 rule 2). The user already
    * confirmed this exact payload, so approval does not re-run invocation-time policy checks
-   * (manifest, rate limit); it consumes the single-use approval and dispatches the stored
-   * payload. Without a Connector Host (P2-02) nothing runs yet: the confirmation stays
-   * `approved` until the runner that invokes the action consumes it then. Non-connector
-   * subjects stay `approved` for their own runners (calendar, discovery, P2-07/P6).
+   * (manifest, rate limit); it dispatches the stored payload and consumes the approval only
+   * after the run succeeds, so a missing host or a failed run never burns the approval.
+   * Non-connector subjects stay `approved` for their own runners (calendar, discovery, P2-07/P6).
    */
   async runApproved(
     context: HandlerContext,
@@ -469,15 +650,98 @@ export class PolicyEngine {
     if (subject.kind !== 'connector_action' || this.#executor === undefined) return request;
     const binding = this.binding(subject.bindingId);
     if (binding === undefined) return request;
-    consumeConfirmation(this.#store, this.#clock, request.id, context.actor);
+    const action = binding.actions.find((entry) => entry.name === subject.action);
+    if (action === undefined) {
+      throw new CoreError('E_PERMISSION', `no connector action ${subject.action}`, []);
+    }
+    this.#assertSameRisk(request, action);
+    const payload = request.payload ?? {};
     await this.#run(
       context,
       binding,
       { binding: binding.label, action: subject.action },
-      request.payload ?? {},
+      payload,
       request.id,
     );
+    this.#consumeAndRecord(context, binding, action, request.id, payloadHashOf(payload, sha256));
     return readConfirmation(this.#store, this.#clock, request.id);
+  }
+
+  async #runApprovedPayload(
+    context: HandlerContext,
+    binding: BindingPolicyInfo,
+    params: InvokeParams,
+    approved: ConfirmationRequest,
+    action: ConnectorActionInfo | undefined,
+  ): Promise<InvokeResult> {
+    const payload = approved.payload ?? params.input ?? {};
+    const result = await this.#run(context, binding, params, payload, approved.id);
+    if (action !== undefined) {
+      this.#consumeAndRecord(context, binding, action, approved.id, approved.payloadHash);
+    } else {
+      consumeConfirmation(this.#store, this.#clock, approved.id, context.actor);
+    }
+    return result;
+  }
+
+  /** Consumes a single-use approval after its run and counts the run toward rate limits (§7.2 rule 5). */
+  #consumeAndRecord(
+    context: HandlerContext,
+    binding: BindingPolicyInfo,
+    action: ConnectorActionInfo,
+    confirmationId: ConfirmationId,
+    payloadHash: string,
+  ): void {
+    consumeConfirmation(this.#store, this.#clock, confirmationId, context.actor);
+    this.#store.command({ actor: context.actor, correlationId: confirmationId }, (tx) => {
+      tx.event({
+        type: 'policy.evaluated',
+        entity: { kind: 'connector_binding', id: binding.bindingId },
+        after: {
+          method: 'connectors.invoke',
+          action: action.name,
+          risk: action.risk,
+          result: 'allow',
+          via: 'confirmation',
+          confirmationId,
+          payloadHash,
+        },
+      });
+    });
+  }
+
+  #pending(label: string, action: string, request: ConfirmationRequest): InvokeResult {
+    return {
+      binding: label,
+      action,
+      status: 'pending_confirmation',
+      confirmation: request.id,
+      expires: request.expiresAt,
+    };
+  }
+
+  async #waitForDecision(
+    context: HandlerContext,
+    binding: BindingPolicyInfo,
+    params: InvokeParams,
+    payload: Record<string, unknown>,
+    request: ConfirmationRequest,
+  ): Promise<InvokeResult> {
+    let left = (params.waitSeconds ?? 0) * 1000;
+    let current = request;
+    while (current.status === 'pending' && left > 0) {
+      const step = Math.min(INVOKE_WAIT_POLL_MS, left);
+      await new Promise<void>((resolve) => {
+        this.#clock.setTimeout(resolve, step);
+      });
+      left -= step;
+      current = readConfirmation(this.#store, this.#clock, current.id);
+    }
+    if (current.status === 'pending') return this.#pending(binding.label, params.action, current);
+    if (current.status !== 'approved') throw confirmationNotPending(current);
+    const action = binding.actions.find((entry) => entry.name === params.action);
+    this.#assertSameRisk(current, action);
+    return this.#runApprovedPayload(context, binding, params, current, action);
   }
 
   async #run(
