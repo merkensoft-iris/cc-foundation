@@ -44,6 +44,13 @@ import { search } from './commands/search.js';
 import { hookSessionStart } from './commands/hook.js';
 import { setupHooks, setupStatus } from './commands/setup.js';
 import { backupsStatus } from './commands/backups.js';
+import {
+  confirmationsList,
+  confirmationsView,
+  confirmationsWait,
+  connectorsActions,
+  connectorsInvoke,
+} from './commands/connectors.js';
 import type { Handler, Session } from './commands/common.js';
 import { CliError, usageError } from './errors.js';
 import { commandHelp, DESCRIPTION, groupHelp, HUMAN_ONLY_VERBS, topLevelHelp } from './help.js';
@@ -85,6 +92,11 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
   'goals list': goalsList,
   'workstreams list': workstreamsList,
   'workstreams view': workstreamsView,
+  'connectors actions': connectorsActions,
+  'connectors invoke': connectorsInvoke,
+  'confirmations list': confirmationsList,
+  'confirmations view': confirmationsView,
+  'confirmations wait': confirmationsWait,
   'onboarding status': onboardingStatus,
   'onboarding recommend': onboardingRecommend,
   'onboarding apply': onboardingApply,

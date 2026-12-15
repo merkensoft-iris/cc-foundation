@@ -42,6 +42,7 @@ export {
 export * from './app/api.js';
 
 // The default screens, for composition: an override may wrap one or reuse its parts.
+export { confirmationsScreen } from './screens/confirmations.js';
 export { decisionsScreen } from './screens/decisions.js';
 export { homeScreen } from './screens/home.js';
 export { issuesScreen } from './screens/issues.js';

@@ -74,6 +74,17 @@ Item refs look like `A-0142`, decisions `D-0008`, issues `I-0012`, measures `K-0
 - `cc-axi workstreams list [--limit <n>]`: List the workstreams of the workspace.
 - `cc-axi workstreams view <slug>`: Show one workstream.
 
+### connectors
+
+- `cc-axi connectors actions [--binding <label>]`: List the actions of the installed connector bindings.
+- `cc-axi connectors invoke <binding> <action> [--input '<json>'] [--wait <seconds>] [--confirmation <cfm-id>] [--reason "<text>"] [--workstream <slug>]`: Invoke a connector action through the Policy Engine.
+
+### confirmations
+
+- `cc-axi confirmations list [--status <status>] [--limit <n>]`: List confirmation requests.
+- `cc-axi confirmations view <id>`: Show a confirmation request.
+- `cc-axi confirmations wait <id> --timeout <seconds>`: Wait for the user to decide a confirmation request.
+
 ### onboarding
 
 - `cc-axi onboarding status`: Where onboarding stands: the steps answered, the next one, and the app-only answers.

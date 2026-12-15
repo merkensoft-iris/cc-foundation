@@ -446,7 +446,7 @@ describe('cc-axi mcp: the tools (07 §7)', () => {
     expect(missing.output).toMatchObject({ code: 'E_USAGE' });
   });
 
-  it('the connector tools return definitive empty results until P2 (09 P1-13)', async () => {
+  it('the connector tools list no actions before P2-02 and refuse an uninstalled action with E_PERMISSION (04 §7.2 rule 4)', async () => {
     const session = relay();
     await session.initialize();
     const actions = await session.call('cc_connector_actions');
@@ -464,8 +464,8 @@ describe('cc-axi mcp: the tools (07 §7)', () => {
     });
     expect(invoke.isError).toBe(true);
     expect(invoke.output).toMatchObject({
-      code: 'E_NOT_FOUND',
-      error: 'no connector action send_draft on binding gmail-alderwick',
+      code: 'E_PERMISSION',
+      error: 'no connector action send_draft on binding gmail-alderwick in its installed manifest',
     });
     // read-only lacks connectors:read (07 §5).
     const reader = relay('read-only');
@@ -481,27 +481,22 @@ describe('cc-axi mcp: the tools (07 §7)', () => {
     const missing = await session.call('cc_confirmation_status', { id: 'cfm_7q2' });
     expect(missing.output).toMatchObject({ code: 'E_NOT_FOUND' });
 
-    // Nothing creates confirmations before P2-01; this row stands in for the first one.
     const store = core.core.store;
-    const doc = {
-      createdAt: '2026-11-13T03:00:00Z',
+    const at = '2026-11-13T03:00:00Z';
+    const row = {
+      id: 'cfm_7q2' as const,
+      createdAt: at,
       expiresAt: '2026-11-14T03:00:00Z',
-      requestedBy: { kind: 'user' },
+      requestedBy: { kind: 'user' as const },
       subject: {
-        kind: 'connector_action',
-        bindingId: 'bnd_gmail_ald',
+        kind: 'connector_action' as const,
+        bindingId: 'bnd_gmail_ald' as const,
         action: 'send_draft',
-        risk: 'send_publish',
+        risk: 'send_publish' as const,
       },
       payloadPreview: 'To: the consulting lead. Subject: Revised proposal.',
       payloadHash: 'a'.repeat(64),
-      status: 'pending',
-    };
-    const at = '2026-11-13T03:00:00Z';
-    const row = {
-      id: 'cfm_7q2',
-      doc,
-      createdAt: at,
+      status: 'pending' as const,
       createdBy: { kind: 'user' as const },
       updatedAt: at,
       updatedBy: { kind: 'user' as const },
@@ -530,7 +525,7 @@ describe('cc-axi mcp: the tools (07 §7)', () => {
       store.command({ actor: { kind: 'user' } }, (tx) => {
         tx.update(
           'confirmations',
-          { ...row, doc: { ...doc, status: 'approved', decidedAt: '2026-11-13T03:40:00Z' } },
+          { ...row, status: 'approved', decidedAt: '2026-11-13T03:40:00Z' },
           1,
         );
         tx.event({ type: 'confirmation.approved', entity: { kind: 'confirmation', id: row.id } });

@@ -10,14 +10,30 @@
  *   does not have, turns sensitive access on, or widens the workstream filter. Removing scopes
  *   or narrowing runs at once.
  * - `principals.revoke` and `backups.restore`: always.
+ * - `confirmations.approve`: Tier H for `write_external` and above (04 §4.3 rule 4); the
+ *   preview shows the exact payload the user approved, including any edit made in the app.
+ * - `approvals.grant`: always.
  *
  * Tier H methods without a rule here get the generic preview of `confirm-intents.ts`.
  */
-import type { AgentPrincipal, Scope } from '@cc/schemas';
+import {
+  canonicalJson,
+  payloadHashOf,
+  previewPayload,
+  standingApprovalGrantProblem,
+} from '@cc/policy';
+import { subjectRisk, type AgentPrincipal, type Scope } from '@cc/schemas';
+import type { Store } from '@cc/store';
+import { createHash } from 'node:crypto';
 
 import type { Backups } from './backups/engine.js';
+import { confirmationFromRow } from './confirmations.js';
 import type { ConfirmRule } from './confirm-intents.js';
+import { CoreError } from './errors.js';
+import type { PolicyEngine } from './policy.js';
 import { GRANT_ONLY_SCOPES, type Principals } from './principals.js';
+
+const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** The grant-only scopes in the words the user confirms (07 §5 rule 3). */
 const GRANT_ONLY_WORDS: Readonly<Record<string, string>> = {
@@ -124,15 +140,111 @@ function restoreRule(backups: Backups): ConfirmRule {
   };
 }
 
+interface ConfirmationApprovalPayload {
+  readonly id: string;
+  readonly payloadHash?: string;
+  readonly editedPayload?: Record<string, unknown>;
+  readonly decisionNote?: string;
+}
+
+function confirmationApprovalRule(store: Store): ConfirmRule {
+  return (params) => {
+    const input = params as ConfirmationApprovalPayload;
+    const row = store.read((tx) => tx.get('confirmations', input.id));
+    if (row === undefined) return undefined;
+    const request = confirmationFromRow(row);
+    const risk = subjectRisk(request.subject);
+    if (risk === 'read' || risk === 'write_internal' || risk === 'write_external_draft') {
+      return undefined;
+    }
+    const payload = input.editedPayload ?? request.payload ?? {};
+    const hash = payloadHashOf(payload, sha256);
+    if (input.payloadHash !== undefined && input.payloadHash !== hash) {
+      throw new CoreError(
+        'E_PAYLOAD_CHANGED',
+        `the payload differs from the one confirmation ${request.id} was reviewed for`,
+        ['Review the confirmation again in the app before approving'],
+      );
+    }
+    const subject = request.subject;
+    const bindingLabel =
+      subject.kind === 'connector_action'
+        ? store.read((tx) => tx.get('connector_bindings', subject.bindingId)?.doc['label'])
+        : undefined;
+    const edited = request.payloadHash !== hash;
+    return [
+      `Approve confirmation ${request.id} (risk: ${risk}).`,
+      previewPayload(subject, payload, typeof bindingLabel === 'string' ? bindingLabel : undefined),
+      ...(edited
+        ? [
+            'The payload was edited in the app: this approval binds the edited payload, not the original.',
+            `Edited payload hash: ${hash}`,
+          ]
+        : []),
+      ...(input.decisionNote === undefined ? [] : [`Reason: ${input.decisionNote}`]),
+      'This approval is single-use and runs only this exact payload.',
+    ].join('\n');
+  };
+}
+
+interface ApprovalGrantPayload {
+  readonly binding: string;
+  readonly action: string;
+  readonly risk: string;
+  readonly constraints: Record<string, unknown>;
+  readonly payloadHashes?: readonly string[];
+  readonly expiresAt: string;
+}
+
+function approvalGrantRule(engine: PolicyEngine): ConfirmRule {
+  return (params) => {
+    const input = params as ApprovalGrantPayload;
+    const binding = engine.binding(input.binding);
+    if (binding === undefined) {
+      throw new CoreError('E_NOT_FOUND', `no connector binding ${input.binding}`, [
+        'Run `cc-axi connectors actions` to list the bindings',
+      ]);
+    }
+    const problem = standingApprovalGrantProblem({
+      connectorId: binding.connectorId,
+      action: input.action,
+      risk: input.risk as 'write_external' | 'send_publish' | 'destructive',
+      constraints: input.constraints,
+      ...(input.payloadHashes === undefined ? {} : { payloadHashes: input.payloadHashes }),
+    });
+    if (problem !== undefined) {
+      throw new CoreError('E_FORBIDDEN', problem, [
+        'See 04 §7.4 for the standing approvals v1 allows',
+      ]);
+    }
+    return [
+      `Grant a standing approval for ${input.action} on ${input.binding} (risk: ${input.risk}).`,
+      `Constraints: ${canonicalJson(input.constraints)}`,
+      ...(input.payloadHashes === undefined
+        ? []
+        : [
+            `Pre-approved payload hashes (${String(input.payloadHashes.length)}):`,
+            ...input.payloadHashes,
+          ]),
+      `Expires at ${input.expiresAt}.`,
+      'Matching actions will run without asking you again until then. You can revoke this in Settings → Approvals.',
+    ].join('\n');
+  };
+}
+
 /** The rules of the Tier H methods this core serves. */
 export function confirmRules(deps: {
   readonly principals: Principals;
   readonly backups: Backups;
+  readonly store: Store;
+  readonly policy: PolicyEngine;
 }): ReadonlyMap<string, ConfirmRule> {
   return new Map<string, ConfirmRule>([
     ['principals.create', createRule()],
     ['principals.update', updateRule(deps.principals)],
     ['principals.revoke', revokeRule()],
     ['backups.restore', restoreRule(deps.backups)],
+    ['confirmations.approve', confirmationApprovalRule(deps.store)],
+    ['approvals.grant', approvalGrantRule(deps.policy)],
   ]);
 }

@@ -29,8 +29,10 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "ajv": "^8.20.0",
     "@cc/domain": "workspace:*",
     "@cc/frameworks": "workspace:*",
+    "@cc/policy": "workspace:*",
     "@cc/rhythm": "workspace:*",
     "@cc/schemas": "workspace:*",
     "@cc/store": "workspace:*",

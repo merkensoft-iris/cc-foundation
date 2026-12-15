@@ -10,6 +10,21 @@ import type { z } from 'zod';
  * (`params`, the schema's input) and what it reads back (`result`, the schema's output).
  */
 export interface UiMethods {
+  /** Grants a standing approval as the user (scope-based for write_external, exact payload hashes or the ticket run for send_publish, CC-owned calendar deletes for destructive). */
+  readonly 'approvals.grant': {
+    readonly params: z.input<typeof methods.approvalsGrant.params>;
+    readonly result: z.output<typeof methods.approvalsGrant.result>;
+  };
+  /** Lists the standing approvals, newest first. */
+  readonly 'approvals.list': {
+    readonly params: z.input<typeof methods.approvalsList.params>;
+    readonly result: z.output<typeof methods.approvalsList.result>;
+  };
+  /** Revokes a standing approval as the user. */
+  readonly 'approvals.revoke': {
+    readonly params: z.input<typeof methods.approvalsRevoke.params>;
+    readonly result: z.output<typeof methods.approvalsRevoke.result>;
+  };
   /** Sets or clears the off-machine backup destination. */
   readonly 'backups.destination': {
     readonly params: z.input<NonNullable<typeof methods.backupsDestination.uiParams>>;
@@ -45,10 +60,25 @@ export interface UiMethods {
     readonly params: z.input<typeof methods.backupsTest.params>;
     readonly result: z.output<typeof methods.backupsTest.result>;
   };
+  /** Approves a confirmation as the user, optionally with an edited payload; write_external and above are confirmed in the app shell. */
+  readonly 'confirmations.approve': {
+    readonly params: z.input<typeof methods.confirmationsApprove.params>;
+    readonly result: z.output<typeof methods.confirmationsApprove.result>;
+  };
+  /** Denies a pending confirmation request as the user. */
+  readonly 'confirmations.deny': {
+    readonly params: z.input<typeof methods.confirmationsDeny.params>;
+    readonly result: z.output<typeof methods.confirmationsDeny.result>;
+  };
   /** Returns a confirmation request and its status. */
   readonly 'confirmations.get': {
     readonly params: z.input<typeof methods.confirmationsGet.params>;
     readonly result: z.output<typeof methods.confirmationsGet.result>;
+  };
+  /** Lists confirmation requests, newest first, optionally filtered by status. */
+  readonly 'confirmations.list': {
+    readonly params: z.input<typeof methods.confirmationsList.params>;
+    readonly result: z.output<typeof methods.confirmationsList.result>;
   };
   /** Lists the actions of the installed connector bindings, or of one binding. */
   readonly 'connectors.actions': {

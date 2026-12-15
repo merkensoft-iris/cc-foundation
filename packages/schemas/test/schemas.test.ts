@@ -82,7 +82,7 @@ describe('record conventions (03 §3)', () => {
 });
 
 describe('record types (03 §5)', () => {
-  it('registers every record type of 03 §5, AgentPrincipal, FrameworkInstance, MeetingSeries, MeetingInstance and Onboarding once', () => {
+  it('registers every record type of 03 §5, AgentPrincipal, FrameworkInstance, MeetingSeries, MeetingInstance, Onboarding, ConfirmationRequest and StandingApproval once', () => {
     expect(recordTypes.map((record) => record.type)).toEqual([
       'workspace',
       'person',
@@ -102,6 +102,8 @@ describe('record types (03 §5)', () => {
       'meeting_series',
       'meeting_instance',
       'onboarding',
+      'confirmation_request',
+      'standing_approval',
     ]);
   });
 
@@ -182,6 +184,10 @@ describe('local API methods (04 §4.1)', () => {
       'principals.create',
       'principals.update',
       'principals.revoke',
+      'confirmations.approve',
+      'confirmations.deny',
+      'approvals.grant',
+      'approvals.revoke',
       'backups.destination',
       'backups.passphrase',
       'backups.run',

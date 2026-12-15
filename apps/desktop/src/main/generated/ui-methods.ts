@@ -5,6 +5,9 @@
 
 /** The methods the app window may call through `window.cc.invoke`. */
 export const UI_METHODS: ReadonlySet<string> = new Set([
+  'approvals.grant',
+  'approvals.list',
+  'approvals.revoke',
   'backups.destination',
   'backups.list',
   'backups.passphrase',
@@ -12,7 +15,10 @@ export const UI_METHODS: ReadonlySet<string> = new Set([
   'backups.run',
   'backups.status',
   'backups.test',
+  'confirmations.approve',
+  'confirmations.deny',
   'confirmations.get',
+  'confirmations.list',
   'connectors.actions',
   'decisions.decide',
   'decisions.get',

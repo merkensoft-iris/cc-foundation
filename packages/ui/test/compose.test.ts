@@ -190,6 +190,7 @@ describe('@cc/ui/v1', () => {
         'byTest',
         'checkbox',
         'chip',
+        'confirmationsScreen',
         'copyText',
         'createApp',
         'decisionsScreen',
@@ -231,6 +232,7 @@ describe('@cc/ui/v1', () => {
       issues: v1.issuesScreen,
       meetings: v1.meetingsScreen,
       scorecard: v1.scorecardScreen,
+      confirmations: v1.confirmationsScreen,
       settings: v1.settingsScreen,
       onboarding: v1.onboardingScreen,
     });

@@ -35,6 +35,10 @@ export type MeetingView = Result<'meetings.get'>;
 export type MeetingSectionView = MeetingView['sections'][number];
 export type ReadBackLine = MeetingView['readBack'][number];
 export type PrincipalRow = Result<'principals.list'>['principals'][number];
+export type ConfirmationRow = Result<'confirmations.get'>['confirmation'];
+export type ConfirmationsListResult = Result<'confirmations.list'>;
+export type StandingApprovalRow = Result<'approvals.list'>['approvals'][number];
+export type ApprovalsListResult = Result<'approvals.list'>;
 
 /**
  * The scopes of 07 §5, in its order. `@cc/ui-sdk/v1` has the same lists (`SCOPES`,
