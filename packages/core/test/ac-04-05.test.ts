@@ -214,17 +214,11 @@ describe('AC-04-05 payload-bound confirmations (04 §7.3, C-04-07)', () => {
     );
     expect(failure.code).toBe('E_PAYLOAD_CHANGED');
 
-    // The old approval is consumed and cannot be used again, even with its original text.
-    expect((await getConfirmation(test, pending.confirmation)).status).toBe('consumed');
-    const reuse = await rejection(
-      agent.call('connectors.invoke', {
-        binding: 'gmail-alderwick',
-        action: 'send_draft',
-        input: ORIGINAL,
-        confirmationId: pending.confirmation,
-      }),
-    );
-    expect(reuse.code).toBe('E_CONFLICT');
+    // The refusal does not destroy the old approval (04 §7.3 rule 2): it stays approved, bound
+    // to the original text only, and nothing was sent.
+    const old = await getConfirmation(test, pending.confirmation);
+    expect(old.status).toBe('approved');
+    expect(old.payloadHash).toBe(reviewed.payloadHash);
     expect(sent).toEqual([]);
 
     // A new confirmation request was created for the edited text, named in the error help.

@@ -123,6 +123,8 @@ async function started(
     readonly clock?: FakeTimerClock;
     readonly failRuns?: { count: number };
     readonly mutateRisk?: { action: string; risk: 'read' | 'write_internal' | 'send_publish' };
+    /** Holds every connector run open until it resolves, like a slow real send. */
+    readonly hold?: () => Promise<void>;
   } = {},
 ) {
   const sent: ConnectorInvocation[] = [];
@@ -144,7 +146,8 @@ async function started(
     ...(options.withExecutor === false
       ? {}
       : {
-          executeConnectorAction: (invocation: ConnectorInvocation) => {
+          executeConnectorAction: async (invocation: ConnectorInvocation) => {
+            if (options.hold !== undefined) await options.hold();
             if (options.failRuns !== undefined && options.failRuns.count > 0) {
               options.failRuns.count -= 1;
               throw new Error('fixture connector network failure');
@@ -368,6 +371,20 @@ describe('Policy Engine security boundaries (04 §7, 07 §5)', () => {
         },
       }),
     ).toMatchObject({ status: 'pending_confirmation' });
+    // N3: under ccOwnedOnly only the CalendarProvider keys count; an alias such as `id` or a
+    // nested `event` naming the user's event never matches, even beside a real CC instance.
+    for (const input of [
+      { calendarId: 'primary', ccInstanceId: 'mtg_m0042', id: 'users-dentist-appointment' },
+      {
+        calendarId: 'primary',
+        ccInstanceId: 'mtg_m0042',
+        event: { id: 'users-dentist-appointment' },
+      },
+    ]) {
+      expect(
+        await statusOf(agent, { binding: 'gmail-alderwick', action: 'delete_event', input }),
+      ).toMatchObject({ status: 'pending_confirmation' });
+    }
     // A real CC instance ID never vouches for a user's event named alongside it.
     expect(
       await statusOf(agent, {
@@ -523,6 +540,19 @@ describe('Policy Engine security boundaries (04 §7, 07 §5)', () => {
     const privRow = test.core.store.read((tx) =>
       tx.get('confirmations', privPending.confirmation),
     )!;
+    // A sensitive item in the normal ws_ald workstream: its request is hidden from a principal
+    // without sensitiveAccess even though the binding's workstream is visible to it.
+    test.core.store.command({ actor: { kind: 'user' } }, (tx) => {
+      const item = tx.require('action_items', 'act_a0142');
+      tx.update('action_items', { ...item, privacy: 'sensitive' }, item.version);
+      tx.event({ type: 'action_item.updated', entity: { kind: 'action_item', id: item.id } });
+    });
+    const sensitiveItem = (await test.core.callAsUser('connectors.invoke', {
+      binding: 'gmail-alderwick',
+      action: 'send_draft',
+      input: { to: 'lead@example.invalid', body: 'Sensitive follow-up' },
+      actionItemId: 'act_a0142',
+    })) as { confirmation: ConfirmationRequest['id'] };
 
     const expiresAt = new Date(test.core.clock.now().getTime() + 86_400_000).toISOString();
     for (const binding of ['gmail-alderwick', 'gcal-private']) {
@@ -549,6 +579,9 @@ describe('Policy Engine security boundaries (04 §7, 07 §5)', () => {
     await expect(cli.call('confirmations.get', { id: privRow.id })).rejects.toMatchObject({
       code: 'E_NOT_FOUND',
     });
+    await expect(
+      cli.call('confirmations.get', { id: sensitiveItem.confirmation }),
+    ).rejects.toMatchObject({ code: 'E_NOT_FOUND' });
 
     // A principal restricted to ws_qlm sees neither Alderwick nor ws_private payloads.
     const qlmList = (await qlm.call('confirmations.list', {})) as {
@@ -892,6 +925,262 @@ describe('Policy Engine security boundaries (04 §7, 07 §5)', () => {
       shifting.core.store.read((tx) => tx.get('confirmations', calPending.confirmation))?.status,
     ).toBe('approved');
     shiftingAgent.close();
+  });
+
+  it('N1 AC-04-05 C-04-07 an approval the app is running cannot run again through invoke by confirmationId', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { test, sent } = await started({ hold: () => held });
+    const agent = await test.connect();
+    const input = { to: 'lead@example.invalid', body: 'Send exactly once' };
+    const pending = (await statusOf(agent, {
+      binding: 'gmail-alderwick',
+      action: 'send_draft',
+      input,
+    })) as { confirmation: ConfirmationRequest['id'] };
+
+    // The user approves in the app; the send starts and is held open (a slow real send).
+    const approving = test.core.callAsUser('confirmations.approve', { id: pending.confirmation });
+    for (let i = 0; i < 100; i += 1) {
+      const row = test.core.store.read((tx) => tx.get('confirmations', pending.confirmation));
+      if (row?.claimedAt !== undefined) break;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const claimed = test.core.store.read((tx) => tx.get('confirmations', pending.confirmation))!;
+    expect(claimed).toMatchObject({ status: 'approved', claimedBy: { kind: 'user' } });
+
+    // R1: the agent invokes with the same confirmationId during the send: refused, not run.
+    const second = await rejection(
+      agent.call('connectors.invoke', {
+        binding: 'gmail-alderwick',
+        action: 'send_draft',
+        input,
+        confirmationId: pending.confirmation,
+      }),
+    );
+    expect(second.code).toBe('E_CONFLICT');
+    // Named and unnamed invokes racing each other: still only the app's claim runs.
+    const racing = await Promise.allSettled([
+      agent.call('connectors.invoke', {
+        binding: 'gmail-alderwick',
+        action: 'send_draft',
+        input,
+        confirmationId: pending.confirmation,
+      }),
+      agent.call('connectors.invoke', { binding: 'gmail-alderwick', action: 'send_draft', input }),
+    ]);
+    expect(racing.map((entry) => entry.status)).toEqual(['rejected', 'rejected']);
+
+    release();
+    await approving;
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.confirmationId).toBe(pending.confirmation);
+    const after = test.core.store.read((tx) => tx.get('confirmations', pending.confirmation))!;
+    expect(after.status).toBe('consumed');
+    expect(after.claimedAt).toBeUndefined();
+    agent.close();
+  });
+
+  it('N1 R1b AC-04-05 an agent waiting with waitSeconds while the app runs the approval sends once', async () => {
+    const clock = new FakeTimerClock('2026-12-14T09:00:00.000Z');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { test, sent } = await started({ clock, hold: () => held });
+    const agent = await test.connect();
+    const input = { to: 'lead@example.invalid', body: 'Wait, then send once' };
+    const pending = (await statusOf(agent, {
+      binding: 'gmail-alderwick',
+      action: 'send_draft',
+      input,
+    })) as { confirmation: ConfirmationRequest['id'] };
+
+    const startupTimers = clock.pending;
+    const waiting = agent
+      .call('connectors.invoke', {
+        binding: 'gmail-alderwick',
+        action: 'send_draft',
+        input,
+        confirmationId: pending.confirmation,
+        waitSeconds: 30,
+      })
+      .then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+    for (let i = 0; i < 100 && clock.pending <= startupTimers; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(clock.pending).toBeGreaterThan(startupTimers);
+
+    // The user approves in the app; its send is held past several of the agent's polls.
+    const approving = test.core.callAsUser('confirmations.approve', { id: pending.confirmation });
+    for (let tick = 0; tick < 3; tick += 1) {
+      await clock.advance(1000);
+      for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(sent).toHaveLength(0);
+    release();
+    await approving;
+    await clock.advance(1000);
+    const outcome = await waiting;
+    // The agent never sends a second time: the app's run consumed the approval.
+    expect(outcome.ok).toBe(false);
+    expect(outcome.ok === false && (outcome.error as { code: string }).code).toBe('E_CONFLICT');
+    expect(sent).toHaveLength(1);
+    agent.close();
+  });
+
+  it('N2 another principal can neither run nor burn an approval by naming its confirmationId', async () => {
+    const { test, sent, addPrincipal } = await started({ withExecutor: false });
+    await addPrincipal('ald-agent', ['ws_ald']);
+    const owner = await test.connect();
+    const other = await test.connect('ald-agent');
+    const input = { to: 'lead@example.invalid', body: 'Owner draft' };
+    const pending = (await statusOf(owner, {
+      binding: 'gmail-alderwick',
+      action: 'send_draft',
+      input,
+    })) as { confirmation: ConfirmationRequest['id'] };
+    approveConfirmation(test.core.store, test.core.clock, { id: pending.confirmation });
+
+    // The other principal can see the request (same workstream) but not use it.
+    const seen = (await other.call('confirmations.get', { id: pending.confirmation })) as {
+      confirmation: ConfirmationRequest;
+    };
+    expect(seen.confirmation.status).toBe('approved');
+    for (const attempt of [input, { ...input, body: 'Changed by another agent' }]) {
+      const refused = await rejection(
+        other.call('connectors.invoke', {
+          binding: 'gmail-alderwick',
+          action: 'send_draft',
+          input: attempt,
+          confirmationId: pending.confirmation,
+        }),
+      );
+      expect(refused.code).toBe('E_FORBIDDEN');
+    }
+    // The owner's own mismatched payload is refused without destroying the approval either.
+    const mismatch = await rejection(
+      owner.call('connectors.invoke', {
+        binding: 'gmail-alderwick',
+        action: 'send_draft',
+        input: { ...input, body: 'Owner edit' },
+        confirmationId: pending.confirmation,
+      }),
+    );
+    expect(mismatch.code).toBe('E_PAYLOAD_CHANGED');
+    expect(
+      test.core.store.read((tx) => tx.get('confirmations', pending.confirmation))?.status,
+    ).toBe('approved');
+    expect(sent).toEqual([]);
+    owner.close();
+    other.close();
+  });
+
+  it('low: grant refuses an action outside the manifest or a wrong risk, invoke refuses a blank reason, and a refused principal learns no schema', async () => {
+    const { test, addPrincipal } = await started();
+    const expiresAt = new Date(test.core.clock.now().getTime() + 86_400_000).toISOString();
+    await expect(
+      test.core.callAsUser('approvals.grant', {
+        binding: 'gmail-alderwick',
+        action: 'no_such_action',
+        risk: 'write_external',
+        constraints: {},
+        expiresAt,
+      }),
+    ).rejects.toMatchObject({ code: 'E_PERMISSION' });
+    await expect(
+      test.core.callAsUser('approvals.grant', {
+        binding: 'gmail-alderwick',
+        action: 'delete_event',
+        risk: 'write_external',
+        constraints: {},
+        expiresAt,
+      }),
+    ).rejects.toMatchObject({ code: 'E_USAGE' });
+
+    const agent = await test.connect();
+    const blank = await rejection(
+      agent.call('connectors.invoke', {
+        binding: 'gmail-alderwick',
+        action: 'delete_event',
+        input: { calendarId: 'primary', ccInstanceId: 'mtg_m0042' },
+        reason: '   ',
+      }),
+    );
+    expect(blank.code).toBe('E_USAGE');
+
+    // A principal refused by rule 3 gets E_FORBIDDEN for invalid input, never the schema's
+    // E_USAGE, and the refusal names no workstream it may not see.
+    await addPrincipal('qlm-schema-probe', ['ws_qlm']);
+    const probe = await test.connect('qlm-schema-probe');
+    const refused = await rejection(
+      probe.call('connectors.invoke', {
+        binding: 'gcal-private',
+        action: 'upsert_event',
+        input: { not: 'valid' },
+      }),
+    );
+    expect(refused.code).toBe('E_FORBIDDEN');
+    expect(refused.message).not.toContain('ws_private');
+    const invalid = await rejection(
+      probe.call('connectors.invoke', {
+        binding: 'gmail-alderwick',
+        action: 'send_draft',
+        input: { wrong: true },
+      }),
+    );
+    expect(invalid.code).toBe('E_FORBIDDEN');
+    probe.close();
+    agent.close();
+  });
+
+  it('low L4: an unnamed invoke never runs an approval made at an older manifest risk', async () => {
+    let currentRisk: 'write_external' | 'send_publish' = 'write_external';
+    const sent: ConnectorInvocation[] = [];
+    const shifting = await startTestCore({
+      seed: true,
+      connectorCatalog: (binding) => {
+        const info = CATALOG(binding);
+        if (info?.connectorId !== 'gmail') return info;
+        return {
+          ...info,
+          actions: info.actions.map((action) =>
+            action.name === 'upsert_event' ? { ...action, risk: currentRisk } : action,
+          ),
+        };
+      },
+      executeConnectorAction: (invocation) => {
+        sent.push(invocation);
+        return { status: 'ok' as const };
+      },
+    });
+    open.push(shifting);
+    await shifting.core.principals.update({ kind: 'user' }, 'cli-default', {
+      scopes: ['read', 'connectors:read', 'connectors:invoke'],
+    });
+    const agent = await shifting.connect();
+    const input = { calendarId: 'primary', summary: 'Board review' };
+    const pending = (await statusOf(agent, {
+      binding: 'gmail-alderwick',
+      action: 'upsert_event',
+      input,
+    })) as { confirmation: ConfirmationRequest['id'] };
+    approveConfirmation(shifting.core.store, shifting.core.clock, { id: pending.confirmation });
+    currentRisk = 'send_publish';
+    const again = await statusOf(agent, {
+      binding: 'gmail-alderwick',
+      action: 'upsert_event',
+      input,
+    });
+    expect(again.status).toBe('pending_confirmation');
+    expect(again.confirmation).not.toBe(pending.confirmation);
+    expect(sent).toEqual([]);
+    agent.close();
   });
 
   it('nits: grant dedup ignores constraint key order, and waitSeconds waits for the decision', async () => {

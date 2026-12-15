@@ -74,8 +74,11 @@ describe('migration 0004_policy_engine', () => {
     try {
       expect(snapshot.schemaVersion()).toBe(4);
       for (const table of ['confirmations', 'standing_approvals'] as const) {
+        // 0005 appends the confirmation run claim; 0004 itself ends at `version`.
         expect(snapshot.columns(table), table).toEqual(
-          tableSpec(table).columns.map((column) => column.column),
+          tableSpec(table)
+            .columns.map((column) => column.column)
+            .filter((column) => column !== 'claimed_at' && column !== 'claimed_by'),
         );
       }
       expect(snapshot.db.pragma('integrity_check', { simple: true })).toBe('ok');

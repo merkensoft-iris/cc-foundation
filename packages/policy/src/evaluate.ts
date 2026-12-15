@@ -101,7 +101,10 @@ function checkWorkstreamFilter(
   };
   const excluded = targets.filter((id) => !sees(id));
   if (excluded.length === 0) return undefined;
-  return refuse(`workstreams ${excluded.join(', ')} are outside its filter or sensitive access`);
+  // Never name the excluded workstreams: a sensitive one's ID is itself hidden (07 §5).
+  return refuse(
+    `${String(excluded.length)} target workstream(s) are outside its filter or sensitive access`,
+  );
 }
 
 function checkManifest(

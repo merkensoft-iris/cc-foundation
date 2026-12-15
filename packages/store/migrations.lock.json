@@ -20,6 +20,11 @@
       "number": 4,
       "file": "0004_policy_engine.sql",
       "sha256": "b1d14b63cd802abc9cb120d598fb635bef642b227149ca2f1314d066013a0319"
+    },
+    {
+      "number": 5,
+      "file": "0005_confirmation_claim.sql",
+      "sha256": "24deb8e6261e2f95cfebc0dceff0feed5b67b868c6840c02f4036c804869d7ab"
     }
   ]
 }

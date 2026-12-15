@@ -636,7 +636,7 @@ export const tableSpecs: readonly TableSpec[] = [
   unspecified('connector_bindings', 'P2 connector host (05 §3)'),
   unspecified('browser_sessions', 'P2 browser host (04 §5.6)'),
   {
-    // 04 §7.3 (P2-01, migration 0004): payload-bound confirmation requests.
+    // 04 §7.3 (P2-01, migrations 0004 and 0005): payload-bound confirmation requests.
     table: 'confirmations',
     primaryKey: ['id'],
     schema: record('confirmation_request'),
@@ -658,6 +658,9 @@ export const tableSpecs: readonly TableSpec[] = [
       { column: 'updated_at', field: 'updatedAt', kind: 'text' },
       { column: 'updated_by', field: 'updatedBy', kind: 'json' },
       { column: 'version', field: 'version', kind: 'integer' },
+      // Migration 0005: the single-use run claim (04 §7.3 rule 6).
+      { column: 'claimed_at', field: 'claimedAt', kind: 'text', optional: true },
+      { column: 'claimed_by', field: 'claimedBy', kind: 'json', optional: true },
     ],
   },
   {

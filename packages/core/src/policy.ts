@@ -2,7 +2,7 @@
  * The core's Policy Engine (04 §7, C-04-01, C-05-02, C-04-07):
  * - reads the binding's installed manifest actions from `ConnectorCatalog` (the Connector Host
  *   of P2-02 supplies it; tests supply fixture manifests) and validates `input` against the
- *   action's `inputSchema` before evaluating (05 §5, §10.1);
+ *   action's `inputSchema` once the policy rules have not denied the caller (05 §5, §10.1);
  * - evaluates every invoke through `@cc/policy` in the order of 04 §7.2, with server-derived
  *   workstream privacy, workspace hash and CC-owned calendar events;
  * - records every non-`read` evaluation as a `policy.evaluated` domain event;
@@ -38,7 +38,10 @@ import {
   approvalFromRow,
   confirmationFromRow,
   confirmationNotPending,
-  consumeConfirmation,
+  claimConfirmation,
+  isClaimed,
+  settleConfirmation,
+  settleConfirmationIn,
   createConfirmation,
   payloadChangedError,
   readConfirmation,
@@ -315,6 +318,11 @@ export class PolicyEngine {
       readonly actionItemSensitive?: boolean;
       readonly confirmation?: 'policy' | 'always';
       readonly inDiscoveryRun?: boolean;
+      /**
+       * Checks the input once rules 1–6 did not deny it, before anything is recorded, so a
+       * refused principal never learns the input schema and invalid input is never counted.
+       */
+      readonly validate?: () => void;
     },
   ): { decision: PolicyDecision; payloadHash: string; risk: ConnectorActionInfo['risk'] | 'read' } {
     const bindingId = input.binding?.bindingId;
@@ -366,6 +374,7 @@ export class PolicyEngine {
       this.#standingApprovals(),
       sha256,
     );
+    if (decision.kind !== 'deny') input.validate?.();
     const payloadHash = payloadHashOf(input.payload, sha256);
     const risk =
       input.action === undefined
@@ -422,7 +431,6 @@ export class PolicyEngine {
       row === undefined ? undefined : (this.#catalog(row) ?? uninstalledManifest(row));
     const label = binding?.label ?? params.binding;
     const manifestAction = binding?.actions.find((entry) => entry.name === params.action);
-    if (manifestAction !== undefined) this.#validateInput(manifestAction, payload);
 
     const target = this.#store.read((tx) => {
       const visibility = new Visibility(tx, context);
@@ -482,6 +490,9 @@ export class PolicyEngine {
       workstreamPrivacy: target.workstreamPrivacy,
       actionItemSensitive: target.actionItemSensitive,
       ...(target.confirmation === undefined ? {} : { confirmation: target.confirmation }),
+      validate: () => {
+        if (manifestAction !== undefined) this.#validateInput(manifestAction, payload);
+      },
     });
 
     if (decision.kind === 'deny') {
@@ -502,29 +513,41 @@ export class PolicyEngine {
         ['Pass the confirmation ID returned for this action and payload'],
       );
     }
+    if (
+      named !== undefined &&
+      context.actor.kind !== 'user' &&
+      !sameRequester(named.requestedBy, context.actor)
+    ) {
+      // 04 §7.3 rule 2: an approval belongs to the operation its requester asked for. Another
+      // principal can neither run it under its own actor nor burn it with a changed payload.
+      throw new CoreError(
+        'E_FORBIDDEN',
+        `confirmation ${named.id} was requested by another principal`,
+        ['Invoke the action without confirmationId to request your own confirmation'],
+      );
+    }
     if (named !== undefined && named.status !== 'pending' && named.status !== 'approved') {
       throw confirmationNotPending(named);
     }
 
-    if (decision.kind === 'confirm') {
-      if (named !== undefined) {
-        if (named.status === 'pending') {
-          if (named.payloadHash === payloadHash) {
-            return this.#waitForDecision(context, binding, params, payload, named);
-          }
-          const next = this.#request(context, binding, params, payload, risk);
-          throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
-        }
-        this.#assertSameRisk(named, manifestAction);
-        if (named.payloadHash !== payloadHash) {
-          // AC-04-05: a named approved confirmation cannot send changed text.
-          consumeConfirmation(this.#store, this.#clock, named.id, context.actor);
-          const next = this.#request(context, binding, params, payload, risk);
-          throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
-        }
-        return this.#runApprovedPayload(context, binding, params, named, manifestAction);
+    if (named !== undefined) {
+      if (named.payloadHash !== payloadHash) {
+        // AC-04-05: the named confirmation cannot run changed text. It is left as it is (an
+        // approval stays valid for the payload it was made for) and a new request is created.
+        if (named.status === 'approved') this.#assertSameRisk(named, manifestAction);
+        const next = this.#request(context, binding, params, payload, risk);
+        throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
       }
+      if (named.status === 'pending') {
+        return decision.kind === 'confirm'
+          ? this.#waitForDecision(context, binding, params, named)
+          : this.#pending(binding.label, params.action, named);
+      }
+      this.#assertSameRisk(named, manifestAction);
+      return this.#runApprovedPayload(context, binding, params, named, manifestAction);
+    }
 
+    if (decision.kind === 'confirm') {
       // No confirmation ID named: only an approval for this exact payload hash and requester
       // may run; an approval for another payload is left untouched (04 §7.3 rule 2).
       const approved = this.#approvedForHash(
@@ -542,24 +565,7 @@ export class PolicyEngine {
         return this.#runApprovedPayload(context, binding, params, approved, manifestAction);
       }
       const request = this.#request(context, binding, params, payload, risk);
-      return this.#waitForDecision(context, binding, params, payload, request);
-    }
-
-    if (named !== undefined) {
-      if (named.status === 'pending') {
-        if (named.payloadHash === payloadHash) {
-          return this.#pending(binding.label, params.action, named);
-        }
-        const next = this.#request(context, binding, params, payload, risk);
-        throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
-      }
-      this.#assertSameRisk(named, manifestAction);
-      if (named.payloadHash !== payloadHash) {
-        consumeConfirmation(this.#store, this.#clock, named.id, context.actor);
-        const next = this.#request(context, binding, params, payload, risk);
-        throw payloadChangedError(named.id, named.payloadHash, payloadHash, next.id);
-      }
-      return this.#runApprovedPayload(context, binding, params, named, manifestAction);
+      return this.#waitForDecision(context, binding, params, request);
     }
     return this.#run(context, binding, params, payload, undefined);
   }
@@ -655,15 +661,17 @@ export class PolicyEngine {
       throw new CoreError('E_PERMISSION', `no connector action ${subject.action}`, []);
     }
     this.#assertSameRisk(request, action);
-    const payload = request.payload ?? {};
-    await this.#run(
+    // Another runner (an agent's invoke) may already hold the claim: the action runs once,
+    // there, and this call reports the request as it now stands.
+    const claimed = claimConfirmation(this.#store, this.#clock, request.id, context.actor);
+    if (claimed === undefined) return readConfirmation(this.#store, this.#clock, request.id);
+    await this.#runClaimed(
       context,
       binding,
+      action,
       { binding: binding.label, action: subject.action },
-      payload,
-      request.id,
+      claimed,
     );
-    this.#consumeAndRecord(context, binding, action, request.id, payloadHashOf(payload, sha256));
     return readConfirmation(this.#store, this.#clock, request.id);
   }
 
@@ -674,26 +682,35 @@ export class PolicyEngine {
     approved: ConfirmationRequest,
     action: ConnectorActionInfo | undefined,
   ): Promise<InvokeResult> {
-    const payload = approved.payload ?? params.input ?? {};
-    const result = await this.#run(context, binding, params, payload, approved.id);
-    if (action !== undefined) {
-      this.#consumeAndRecord(context, binding, action, approved.id, approved.payloadHash);
-    } else {
-      consumeConfirmation(this.#store, this.#clock, approved.id, context.actor);
+    const claimed = claimConfirmation(this.#store, this.#clock, approved.id, context.actor);
+    if (claimed === undefined) {
+      throw confirmationNotPending(readConfirmation(this.#store, this.#clock, approved.id));
     }
-    return result;
+    return this.#runClaimed(context, binding, action, params, claimed);
   }
 
-  /** Consumes a single-use approval after its run and counts the run toward rate limits (§7.2 rule 5). */
-  #consumeAndRecord(
+  /**
+   * Runs a claimed confirmation's stored payload, then settles the claim:
+   * `consumed` after a successful run, counted toward rate limits (§7.2 rule 5), or back to
+   * released (still `approved`) when the run throws or no Connector Host exists (04 §7.3 rule 6).
+   */
+  async #runClaimed(
     context: HandlerContext,
     binding: BindingPolicyInfo,
-    action: ConnectorActionInfo,
-    confirmationId: ConfirmationId,
-    payloadHash: string,
-  ): void {
-    consumeConfirmation(this.#store, this.#clock, confirmationId, context.actor);
-    this.#store.command({ actor: context.actor, correlationId: confirmationId }, (tx) => {
+    action: ConnectorActionInfo | undefined,
+    params: InvokeParams,
+    claimed: ConfirmationRequest,
+  ): Promise<InvokeResult> {
+    let result: InvokeResult;
+    try {
+      result = await this.#run(context, binding, params, claimed.payload ?? {}, claimed.id);
+    } catch (error) {
+      settleConfirmation(this.#store, this.#clock, claimed.id, context.actor, 'released');
+      throw error;
+    }
+    this.#store.command({ actor: context.actor, correlationId: claimed.id }, (tx) => {
+      settleConfirmationIn(tx, this.#clock, claimed.id, context.actor, 'consumed');
+      if (action === undefined) return;
       tx.event({
         type: 'policy.evaluated',
         entity: { kind: 'connector_binding', id: binding.bindingId },
@@ -703,11 +720,12 @@ export class PolicyEngine {
           risk: action.risk,
           result: 'allow',
           via: 'confirmation',
-          confirmationId,
-          payloadHash,
+          confirmationId: claimed.id,
+          payloadHash: claimed.payloadHash,
         },
       });
     });
+    return result;
   }
 
   #pending(label: string, action: string, request: ConfirmationRequest): InvokeResult {
@@ -724,12 +742,13 @@ export class PolicyEngine {
     context: HandlerContext,
     binding: BindingPolicyInfo,
     params: InvokeParams,
-    payload: Record<string, unknown>,
     request: ConfirmationRequest,
   ): Promise<InvokeResult> {
     let left = (params.waitSeconds ?? 0) * 1000;
     let current = request;
-    while (current.status === 'pending' && left > 0) {
+    // While another runner holds the claim, keep waiting: it either consumes the approval (this
+    // call then reports E_CONFLICT) or releases it after a failed run.
+    while ((current.status === 'pending' || isClaimed(current)) && left > 0) {
       const step = Math.min(INVOKE_WAIT_POLL_MS, left);
       await new Promise<void>((resolve) => {
         this.#clock.setTimeout(resolve, step);

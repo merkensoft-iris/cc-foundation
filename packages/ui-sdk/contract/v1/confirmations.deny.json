@@ -107,7 +107,9 @@
             "enum": ["pending", "approved", "denied", "expired", "consumed"]
           },
           "decidedAt": { "$ref": "#/$defs/UtcTimestamp" },
-          "decisionNote": { "type": "string" }
+          "decisionNote": { "type": "string" },
+          "claimedAt": { "$ref": "#/$defs/UtcTimestamp" },
+          "claimedBy": { "$ref": "#/$defs/Actor" }
         },
         "required": [
           "id",

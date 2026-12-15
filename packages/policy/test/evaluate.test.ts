@@ -215,6 +215,28 @@ describe('04 §7.2 evaluation order: the first rule that decides wins', () => {
     expect(
       evaluatePolicy(op({ action: 'send_draft', workstreamId: 'ws_unknown' }), [], sha256),
     ).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
+    // A sensitive item in a normal workstream still needs sensitiveAccess (03 §5.7).
+    const sensitiveItem = op({
+      action: 'send_draft',
+      actionItemWorkstreamId: 'ws_ald',
+      actionItemSensitive: true,
+    });
+    expect(evaluatePolicy(sensitiveItem, [], sha256)).toMatchObject({
+      kind: 'deny',
+      code: 'E_FORBIDDEN',
+    });
+    expect(
+      evaluatePolicy({ ...sensitiveItem, actor: { ...AGENT, sensitiveAccess: true } }, [], sha256),
+    ).toMatchObject({ kind: 'confirm' });
+    // A binding workstream whose privacy the core did not supply counts as not visible.
+    const unknownPrivacy = evaluatePolicy(
+      op({ binding: { ...GCAL, workstreamIds: ['ws_unlisted'] }, action: 'send_draft' }),
+      [],
+      sha256,
+    );
+    expect(unknownPrivacy).toMatchObject({ kind: 'deny', code: 'E_FORBIDDEN' });
+    // The refusal never names the workstreams the principal may not see (07 §5).
+    expect(unknownPrivacy.kind === 'deny' && unknownPrivacy.message).not.toContain('ws_unlisted');
 
     const rateLimited = ACTIONS.map((action) =>
       action.name === 'upsert_event' ? { ...action, rateLimit: { perMinute: 1 } } : action,

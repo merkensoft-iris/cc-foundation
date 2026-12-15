@@ -86,20 +86,36 @@ function hasNoAttendees(payload: Readonly<Record<string, unknown>>): boolean {
   return attendees === undefined || (Array.isArray(attendees) && attendees.length === 0);
 }
 
-/** A supplied private `cc_ws` may only narrow, never widen, ownership: it must match the hash. */
-function privateCcWsMatches(
-  payload: Readonly<Record<string, unknown>>,
-  workspaceHash: string | undefined,
-): boolean {
-  const extended = payload['extendedProperties'];
-  if (extended === undefined) return true;
-  if (!isRecord(extended)) return false;
-  const priv = extended['private'];
-  if (priv === undefined) return true;
-  if (!isRecord(priv)) return false;
-  const ccWs = priv['cc_ws'];
-  if (ccWs === undefined) return true;
-  return workspaceHash !== undefined && ccWs === workspaceHash;
+/**
+ * The only input keys a `ccOwnedOnly` approval accepts, from `CalendarProvider` (02 §9.3).
+ * Every other key, including aliases such as `id` or a nested `event`, could name a different
+ * event to the connector than the one the ownership check looked at, so it never matches.
+ * `eventId` is accepted only when it is an event ID CC recorded on the named instance.
+ */
+const CC_OWNED_INPUT_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
+  upsert_event: new Set([
+    'calendarId',
+    'ccInstanceId',
+    'ccSeriesId',
+    'ccWorkspaceHash',
+    'ccRev',
+    'eventId',
+    'summary',
+    'description',
+    'start',
+    'end',
+    'busy',
+    'reminderMinutes',
+    'colour',
+    'attendees',
+    'ifMatch',
+  ]),
+  delete_event: new Set(['calendarId', 'ccInstanceId', 'eventId', 'ifMatch']),
+};
+
+function onlyCcOwnedInputKeys(action: string, payload: Readonly<Record<string, unknown>>): boolean {
+  const allowed = CC_OWNED_INPUT_KEYS[action];
+  return allowed !== undefined && Object.keys(payload).every((key) => allowed.has(key));
 }
 
 /**
@@ -108,13 +124,13 @@ function privateCcWsMatches(
  * `ccInstanceId` and `ccSeriesId` must name a materialised CC instance routed to that calendar
  * and `ccWorkspaceHash` must equal `workspaceHash`. For `delete_event`, `ccInstanceId` must
  * name such an instance, or `eventId` must be an external event ID CC already recorded on it.
+ * The payload may use only the keys of `CC_OWNED_INPUT_KEYS`.
  */
 export function isCcOwnedCalendarWrite(input: ApprovalMatchInput): boolean {
   const { binding, action, payload, workspaceHash, ccCalendarEvents } = input;
   const calendarId = payload['calendarId'];
   if (typeof calendarId !== 'string' || calendarId.length === 0) return false;
-  if (hasAmbiguousConstraintKeys(payload)) return false;
-  if (!privateCcWsMatches(payload, workspaceHash)) return false;
+  if (!onlyCcOwnedInputKeys(action.name, payload)) return false;
   const known = (ccCalendarEvents ?? []).filter(
     (entry) => entry.bindingId === binding.bindingId && entry.calendarId === calendarId,
   );

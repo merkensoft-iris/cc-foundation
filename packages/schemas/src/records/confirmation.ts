@@ -99,6 +99,13 @@ export const ConfirmationRequest = z.strictObject({
   status: ConfirmationStatus,
   decidedAt: UtcTimestamp.optional(),
   decisionNote: z.string().optional(),
+  /**
+   * The single-use run claim (04 §7.3 rule 6): set with `claimedBy` in one version-checked
+   * write when a runner starts the approved action, and cleared if the run fails. While it is
+   * set, no other runner may run or consume the approval; the status stays `approved`.
+   */
+  claimedAt: UtcTimestamp.optional(),
+  claimedBy: Actor.optional(),
 });
 export type ConfirmationRequest = z.infer<typeof ConfirmationRequest>;
 

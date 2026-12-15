@@ -345,29 +345,104 @@ function grantCalendarStandingApprovals(
   }
 }
 
-/** Marks an approved confirmation `consumed`: an approval runs once (04 §7.3 rule 2). */
+/** Whether another runner holds the single-use claim of an approved request (04 §7.3 rule 6). */
+export function isClaimed(request: Pick<ConfirmationRequest, 'claimedAt'>): boolean {
+  return request.claimedAt !== undefined;
+}
+
+/**
+ * Claims an approved confirmation for one run (04 §7.3 rule 6): sets `claimedAt` and
+ * `claimedBy` in a single store command whose update is version-checked, so two runners can
+ * never both claim it. Returns `undefined`, writing nothing, when the request is not
+ * `approved` or another runner already holds the claim.
+ */
+export function claimConfirmation(
+  store: Store,
+  clock: Clock,
+  id: ConfirmationId,
+  actor: Actor,
+): ConfirmationRequest | undefined {
+  const nowIso = clock.now().toISOString();
+  return store.command({ actor, correlationId: id }, (tx) => {
+    const row = tx.require('confirmations', id);
+    if (row.status !== 'approved' || isClaimed(row)) return undefined;
+    const next = tx.update(
+      'confirmations',
+      { ...row, claimedAt: nowIso, claimedBy: actor, updatedAt: nowIso, updatedBy: actor },
+      row.version,
+    );
+    tx.event({
+      type: 'confirmation.claimed',
+      entity: { kind: 'confirmation', id },
+      after: { status: 'approved', claimedAt: nowIso, payloadHash: row.payloadHash },
+    });
+    return confirmationFromRow(next);
+  });
+}
+
+/**
+ * Ends a claimed run: `consumed` when the run succeeded, or the claim cleared (the request
+ * stays `approved`) when it failed or no Connector Host could run it, so the human's approval
+ * is not lost. Refuses (`E_CONFLICT`) a request that is not approved and claimed.
+ */
+export function settleConfirmation(
+  store: Store,
+  clock: Clock,
+  id: ConfirmationId,
+  actor: Actor,
+  outcome: 'consumed' | 'released',
+): ConfirmationRequest {
+  return store.command({ actor, correlationId: id }, (tx) =>
+    settleConfirmationIn(tx, clock, id, actor, outcome),
+  );
+}
+
+/** `settleConfirmation` inside a caller's store command, so it commits with the caller's events. */
+export function settleConfirmationIn(
+  tx: WriteTx,
+  clock: Clock,
+  id: ConfirmationId,
+  actor: Actor,
+  outcome: 'consumed' | 'released',
+): ConfirmationRequest {
+  const nowIso = clock.now().toISOString();
+  const row = tx.require('confirmations', id);
+  if (row.status !== 'approved' || !isClaimed(row)) {
+    throw confirmationNotPending(confirmationFromRow(row));
+  }
+  const unclaimed: ConfirmationRow = { ...row };
+  delete unclaimed.claimedAt;
+  delete unclaimed.claimedBy;
+  const status = outcome === 'consumed' ? 'consumed' : 'approved';
+  const next = tx.update(
+    'confirmations',
+    { ...unclaimed, status, updatedAt: nowIso, updatedBy: actor },
+    row.version,
+  );
+  tx.event({
+    type: `confirmation.${outcome}`,
+    entity: { kind: 'confirmation', id },
+    before: { status: 'approved', claimedAt: row.claimedAt },
+    after: { status, payloadHash: row.payloadHash },
+  });
+  return confirmationFromRow(next);
+}
+
+/**
+ * Marks a confirmation `consumed` without a run: an approval is single-use (04 §7.3 rule 2).
+ * Refuses (`E_CONFLICT`) a request that is not `approved`, so it can never consume one that
+ * another runner has claimed or already consumed.
+ */
 export function consumeConfirmation(
   store: Store,
   clock: Clock,
   id: ConfirmationId,
   actor: Actor,
 ): ConfirmationRequest {
-  const nowIso = clock.now().toISOString();
-  return store.command({ actor, correlationId: id }, (tx) => {
-    const row = tx.require('confirmations', id);
-    const next = tx.update(
-      'confirmations',
-      { ...row, status: 'consumed', updatedAt: nowIso, updatedBy: actor },
-      row.version,
-    );
-    tx.event({
-      type: 'confirmation.consumed',
-      entity: { kind: 'confirmation', id },
-      before: { status: row.status },
-      after: { status: 'consumed', payloadHash: row.payloadHash },
-    });
-    return confirmationFromRow(next);
-  });
+  if (claimConfirmation(store, clock, id, actor) === undefined) {
+    throw confirmationNotPending(readConfirmation(store, clock, id));
+  }
+  return settleConfirmation(store, clock, id, actor, 'consumed');
 }
 
 export function denyConfirmation(
@@ -431,11 +506,13 @@ export function payloadChangedError(
 export function confirmationNotPending(request: ConfirmationRequest): CoreError {
   return new CoreError(
     'E_CONFLICT',
-    `confirmation ${request.id} is ${request.status}, not pending`,
+    `confirmation ${request.id} is ${isClaimed(request) && request.status === 'approved' ? 'running under another claim' : request.status}, not pending`,
     [
-      request.status === 'approved' || request.status === 'consumed'
-        ? 'An approval is single-use; invoke the action again for a new confirmation'
-        : 'Request a new confirmation in the app',
+      request.status === 'approved' && isClaimed(request)
+        ? 'Another run is using this approval now; check it with `cc-axi confirmations get`'
+        : request.status === 'approved' || request.status === 'consumed'
+          ? 'An approval is single-use; invoke the action again for a new confirmation'
+          : 'Request a new confirmation in the app',
     ],
   );
 }
