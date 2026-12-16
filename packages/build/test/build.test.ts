@@ -4,7 +4,7 @@
  * itself is replaced by a packager that records the configuration it was given: Electron
  * packaging for macOS and Windows is a manual check (09 P1-16).
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILD_STAMP, findPackagedApp, INSTALL_STAMP, readBuildStamp } from '@cc/build-runtime';
@@ -24,6 +24,12 @@ import { CC_START_USAGE, parseStartArgs } from '../src/start.js';
 import { createEngine, git, write, type EngineFixture } from './engine-fixture.js';
 
 const passingTypecheck = () => Promise.resolve({ ok: true, output: '', ms: 3 });
+
+/** Stands in for the pinned connector Node download (connector-node.test.ts covers it). */
+const connectorNode = (destDir: string): Promise<void> => {
+  mkdirSync(destDir, { recursive: true });
+  return Promise.resolve();
+};
 
 describe('electron-builder configuration (04 §10 rule 5)', () => {
   const config = builderConfig({
@@ -129,6 +135,7 @@ describe('cc-build build', () => {
       root: engine.root,
       typecheck: passingTypecheck,
       packager,
+      connectorNode,
       now: () => new Date('2026-11-12T09:00:00Z'),
     });
     expect(result.exitCode, result.lines.join('\n')).toBe(0);
@@ -145,6 +152,15 @@ describe('cc-build build', () => {
       'ui/header.ts',
       'ui/untracked-widget.ts',
       { from: join(engine.root, 'dist', '.stage'), to: '.', filter: ['**/*'] },
+    ]);
+
+    // The pinned connector Node ships outside the asar, in the app's resources (ADR 0009).
+    expect(packaged[0]?.config.extraResources).toEqual([
+      {
+        from: join(engine.root, 'dist', '.connector-node'),
+        to: 'connector-node',
+        filter: ['**/*'],
+      },
     ]);
 
     const stamp = readBuildStamp(join(engine.root, 'dist', '.stage', BUILD_STAMP));
@@ -192,10 +208,16 @@ describe('cc-build build', () => {
   it('refuses a config without extensionApi or with a version the foundation does not build', async () => {
     write(engine.root, 'cc.config.ts', 'export default { vocabulary: {} };\n');
     expect(
-      (await runBuild({ root: engine.root, typecheck: passingTypecheck, packager })).lines,
+      (await runBuild({ root: engine.root, typecheck: passingTypecheck, packager, connectorNode }))
+        .lines,
     ).toEqual(['cc-build: cc.config.ts has no extensionApi; add extensionApi: <N> to its config']);
     write(engine.root, 'cc.config.ts', 'export default { extensionApi: 7 };\n');
-    const result = await runBuild({ root: engine.root, typecheck: passingTypecheck, packager });
+    const result = await runBuild({
+      root: engine.root,
+      typecheck: passingTypecheck,
+      packager,
+      connectorNode,
+    });
     expect(result.exitCode).toBe(1);
     expect(result.lines[0]).toMatch(
       /^cc-build: cc\.config\.ts: extension API 7 is newer than foundation/,
@@ -207,6 +229,7 @@ describe('cc-build build', () => {
       root: engine.root,
       typecheck: passingTypecheck,
       packager: () => Promise.reject(new Error('no Electron download')),
+      connectorNode,
     });
     expect(result.exitCode).toBe(1);
     expect(result.lines.at(-1)).toBe('cc-build: packaging failed: no Electron download');

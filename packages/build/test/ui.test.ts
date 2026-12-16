@@ -190,6 +190,7 @@ describe('cc-build and the engine UI (09 P1-25, ADR 0008 decision 1)', () => {
       root: engine.root,
       typecheck: passingTypecheck,
       packager: recorded.packager,
+      connectorNode: async () => undefined,
     });
     expect(result.exitCode, result.lines.join('\n')).toBe(0);
     expect(result.lines).toContain('cc-build: ui/ has no app.ts; the app runs the default UI');
@@ -219,6 +220,7 @@ describe('cc-build and the engine UI (09 P1-25, ADR 0008 decision 1)', () => {
       root: engine.root,
       typecheck: passingTypecheck,
       packager: recorded.packager,
+      connectorNode: async () => undefined,
     });
     expect(result.exitCode, result.lines.join('\n')).toBe(0);
     expect(recorded.runs).toBe(1);
@@ -363,6 +365,7 @@ describe('cc-build and the engine UI (09 P1-25, ADR 0008 decision 1)', () => {
         root: engine.root,
         typecheck: passingTypecheck,
         packager: recorded.packager,
+        connectorNode: async () => undefined,
       });
       expect(result.exitCode).toBe(1);
       expect(result.lines).toContain(

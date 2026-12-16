@@ -105,6 +105,9 @@ export interface StoreRecords {
   readonly meeting_instances: MeetingInstance;
   readonly connector_installs: UnspecifiedRecord;
   readonly connector_bindings: UnspecifiedRecord;
+  readonly connector_records: UnspecifiedRecord;
+  readonly connector_cursors: UnspecifiedRecord;
+  readonly connector_idempotency: UnspecifiedRecord;
   readonly browser_sessions: UnspecifiedRecord;
   readonly confirmations: ConfirmationRow;
   readonly standing_approvals: StandingApprovalRow;
@@ -634,6 +637,22 @@ export const tableSpecs: readonly TableSpec[] = [
   },
   unspecified('connector_installs', 'P2 connector host (05 §15)'),
   unspecified('connector_bindings', 'P2 connector host (05 §3)'),
+  // 0004 (P2-02): the Connector Host's tables, storage envelope only. A connector record's
+  // data is validated against its type's own JSON Schema by the host before storage
+  // (C-05-05); cursor values are opaque; idempotent outputs are validated against the
+  // action's output schema. The host owns those rules, the store holds well-formed JSON.
+  unspecified(
+    'connector_records',
+    'connector record types arrive per connector (05 §11; calendar.event@1 with P2-07)',
+  ),
+  unspecified(
+    'connector_cursors',
+    'cursor values are opaque connector state; the host owns the 64 KB cap (05 §6)',
+  ),
+  unspecified(
+    'connector_idempotency',
+    'idempotent invocation outputs; the host validates them against the action schema (05 §10.2 rule 3)',
+  ),
   unspecified('browser_sessions', 'P2 browser host (04 §5.6)'),
   {
     // 04 §7.3 (P2-01, migrations 0004 and 0005): payload-bound confirmation requests.

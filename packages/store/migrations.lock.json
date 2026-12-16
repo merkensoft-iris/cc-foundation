@@ -25,6 +25,11 @@
       "number": 5,
       "file": "0005_confirmation_claim.sql",
       "sha256": "24deb8e6261e2f95cfebc0dceff0feed5b67b868c6840c02f4036c804869d7ab"
+    },
+    {
+      "number": 6,
+      "file": "0006_connector_host.sql",
+      "sha256": "79268b9745b94aec3ebac04d76cb70b77f0059d2677e3f9927f12b37f17e15b3"
     }
   ]
 }
