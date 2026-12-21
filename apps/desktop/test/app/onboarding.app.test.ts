@@ -1,6 +1,6 @@
 /**
  * P1-15, onboarding in the app (01 §3; 08 §8 item 4): on a fresh profile the app opens the
- * wizard, and the reference scenario typed into S1 to S9 commits the workspace of 01 §7 with
+ * wizard in quick mode (01 §3.4), and the reference scenario typed into Advanced mode's S1 to S9 commits the workspace of 01 §7 with
  * the rhythm of 01 §7.3 (02 §8.1). Confirming S9 is the user's alone (04 §4.3). After a restart
  * the committed profile opens Home.
  */
@@ -31,14 +31,19 @@ const choose = (id: string, value: string) => running.byTest(id).selectOption(va
 const heading = () => running.page.locator('h1, h2').allTextContents();
 
 describe('P1-15 onboarding in the app', () => {
-  it('a fresh profile opens the wizard at S1', async () => {
-    await running.byTest('workspace-zone').waitFor();
+  it('a fresh profile opens the wizard in quick mode', async () => {
+    await running.byTest('onboarding-quick').waitFor();
     await expect(heading()).resolves.toContain('Set up Command Center');
   });
 
   it('the scenario typed into S1 to S9 commits the workspace of 01 §7 with the rhythm of 01 §7.3, and the app opens Home', async () => {
-    // S1: the workspace, its second working range, the protected blocks and quiet hours
+    // Advanced mode at S1: the workspace, its work week, its second working range, the protected
+    // blocks and quiet hours, in place of the detected and standard answers
+    await press('onboarding-advanced');
     await type('workspace-zone', 'Asia/Kolkata');
+    for (const day of ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']) {
+      await running.byTest(`workweek-${day}`).setChecked(!['SA', 'SU'].includes(day));
+    }
     await type('hours-new-start', '18:00');
     await type('hours-new-end', '23:00');
     await press('hours-add');
@@ -53,6 +58,7 @@ describe('P1-15 onboarding in the app', () => {
       await choose('block-policy', policy);
       await press('block-add');
     }
+    await press('quiet-0-remove');
     await type('quiet-new-start', '23:30');
     await type('quiet-new-end', '08:00');
     await press('quiet-add');

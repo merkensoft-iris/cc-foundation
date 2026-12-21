@@ -19,9 +19,11 @@
  * first session fits inside working hours, clear of hard protected blocks and of the other CC
  * meetings that day: the weekly meeting's time, then the start of each soft protected block
  * (time the user set aside, where "CC may suggest a meeting, but I have to confirm it"), then
- * the start of each working-hours range. A start inside a soft block needs the user's
- * confirmation at S6 (02 §4.6 rule 1). This rule reproduces 02 §8.1: quarterly planning and the
- * annual review start at 09:45, inside the soft "Deep block A".
+ * the start of each working-hours range, then the first quarter hour after each of those other
+ * meetings ends. A start inside a soft block needs the user's confirmation at S6 (02 §4.6
+ * rule 1). This rule reproduces 02 §8.1: quarterly planning and the annual review start at
+ * 09:45, inside the soft "Deep block A". With quick mode's answers (01 §3.4: no protected
+ * blocks, the daily start at 09:00) they start at 09:15, after the daily start.
  *
  * Workstreams in one merge group (01 rule M8) whose S5 answer keeps the merge (Q-T02) share
  * one series per meeting, timed by the first of them (02 §4.4). A client engagement or project
@@ -201,10 +203,17 @@ function longSessionTime(
     .map((block) => block.start)
     .sort(compareInstants)
     .map((start) => timeOfDayIn(start, zone));
+  const afterMeetings = busy(date)
+    .map((other) => other.end)
+    .sort(compareInstants)
+    .map((end) => Math.ceil(minutesOfDay(timeOfDayIn(end, zone)) / 15) * 15)
+    .filter((minutes) => minutes < 24 * 60)
+    .map(timeOfDay);
   const candidates = [
     preferred,
     ...softStarts,
     ...workspace.workingHours.map((range) => range.start),
+    ...afterMeetings,
   ];
   for (const time of candidates) {
     const start = wallClockInstantCompatible(`${date}T${time}`, zone);
