@@ -96,9 +96,11 @@ describe('P1-15 onboarding in the app', () => {
     await press('goal-add-alderwick');
     await press('onboarding-save');
 
-    // S6: about 174 minutes a week; the quarterly and annual sessions sit in the soft block
+    // S6: about 174 minutes a week (01 §7.3); the quarterly and annual sessions sit in the soft
+    // block. The app runs on the real clock, and the 52-week average moves by a minute with how
+    // many month-end reviews the window from the rhythm's start holds.
     await expect(running.byTest('time-budget').textContent()).resolves.toMatch(
-      /About 174 minutes a week/,
+      /About 17[3-5] minutes a week/,
     );
     const confirmations = running.page.locator('[data-test^="confirm-placement-"]');
     await expect(confirmations.count()).resolves.toBe(2);
