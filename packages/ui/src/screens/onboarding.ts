@@ -1,10 +1,13 @@
 /**
- * Onboarding (09 P1-12; 01 §3): the wizard S1 to S9 with all 67 questions of 01 §3.1. Each
- * step can be skipped and resumed: "Save and continue" saves the answers so far and marks the
- * step answered (`onboarding.save`), "Skip for now" moves on. S4 and S5 read the recommender
- * (`onboarding.recommend`), S6 and S9 the full preview (`onboarding.preview`); S9's Confirm
- * commits (`onboarding.apply`), which writes every record in one transaction (C-01-01). The
- * app opens here on first start, until onboarding is committed (01 §1 item 7, AC-08-11).
+ * Onboarding (09 P1-12; 01 §3). The first run opens quick mode (01 §3.4): one screen that asks
+ * only what cannot be guessed and shows every other answer detected or filled in, accepted in
+ * one step. Advanced mode is the wizard S1 to S9 with all 67 questions of 01 §3.1, filled in
+ * the same way. Each step can be skipped and resumed: "Save and continue" saves the answers so
+ * far and marks the step answered (`onboarding.save`), "Skip for now" moves on. S4 and S5 read
+ * the recommender (`onboarding.recommend`), S6 and S9 the full preview (`onboarding.preview`);
+ * S9's Confirm and quick mode's Accept commit (`onboarding.apply`), which writes every record in
+ * one transaction (C-01-01). The app opens here on first start, until onboarding is committed
+ * (01 §1 item 7, AC-08-11).
  *
  * Before P3, answers are typed here or imported with `cc-axi onboarding apply --file`
  * (01 §3.2); answering from documents comes with the AI layer.
@@ -19,9 +22,9 @@ import { profilesStep, workspaceStep, workstreamsStep } from './onboarding/basic
 import { aiStep, commitStep, rhythmStep, toolsStep } from './onboarding/finish.js';
 import { acceptChoices, recommendationStep, tailoringStep } from './onboarding/frameworks.js';
 import {
+  detectHost,
   emptyForms,
   emptyProfile,
-  hostTimeZone,
   nextStep,
   saveStep,
   type RecommendResult,
@@ -30,15 +33,18 @@ import {
   type Preview,
 } from './onboarding/model.js';
 import { STEPS } from './onboarding/questions.js';
+import { quickView } from './onboarding/quick.js';
 
 const ORDER: readonly OnboardingStep[] = STEPS.map((step) => step.id);
 const NEEDS_RECOMMENDATION: readonly OnboardingStep[] = ['recommendation', 'tailoring', 'rhythm'];
 const NEEDS_PREVIEW: readonly OnboardingStep[] = ['rhythm', 'commit'];
 
 function newWork(): Work {
+  const host = detectHost();
   return {
     loaded: false,
-    profile: emptyProfile(hostTimeZone()),
+    host,
+    profile: emptyProfile(host),
     calendarMapping: { providers: [], routes: [] },
     forms: emptyForms(),
     choices: {},
@@ -130,12 +136,15 @@ export const onboardingScreen: Screen<WizardState> = {
       }
       work.loaded = true;
     }
+    // No step: quick mode (01 §3.4). A step: Advanced mode at that step.
     const asked = route.screen === 'onboarding' ? route.step : undefined;
+    const mode = asked === undefined ? 'quick' : 'advanced';
     const step: OnboardingStep = asked ?? status.nextStep ?? 'workspace';
+    const quick = mode === 'quick';
     let recommend: RecommendResult | undefined;
     let preview: Preview | undefined;
     let problem: string | undefined;
-    if (NEEDS_RECOMMENDATION.includes(step) && work.profile.workstreams.length > 0) {
+    if ((quick || NEEDS_RECOMMENDATION.includes(step)) && work.profile.workstreams.length > 0) {
       try {
         recommend = await ui.call('onboarding.recommend', {
           profile: work.profile,
@@ -144,7 +153,7 @@ export const onboardingScreen: Screen<WizardState> = {
         problem = errorText(error);
       }
     }
-    if (NEEDS_PREVIEW.includes(step)) {
+    if (quick ? work.profile.workstreams.length > 0 : NEEDS_PREVIEW.includes(step)) {
       try {
         const result = await ui.call('onboarding.preview', {
           profile: work.profile,
@@ -157,10 +166,11 @@ export const onboardingScreen: Screen<WizardState> = {
         problem = errorText(error);
       }
     }
-    if (work.profile.workstreams.length === 0 && NEEDS_RECOMMENDATION.includes(step)) {
+    if (!quick && work.profile.workstreams.length === 0 && NEEDS_RECOMMENDATION.includes(step)) {
       problem = 'Add a workstream at S2 first.';
     }
     return {
+      mode,
       step,
       status,
       work,
@@ -182,10 +192,30 @@ export const onboardingScreen: Screen<WizardState> = {
         button('Open Home', () => ui.go({ screen: 'home' }), { primary: true }),
       );
     }
+    const confirm = () => void confirmCommit(ui, state);
+    if (state.mode === 'quick') {
+      return page(
+        'Set up Command Center',
+        h(
+          'p',
+          { class: 'muted' },
+          'Tell us what you run; everything else is filled in for you. Nothing outside Command Center changes until you accept.',
+        ),
+        quickView(state, ui, confirm),
+        h(
+          'div',
+          { class: 'actions' },
+          button(
+            'Advanced mode: all 67 questions',
+            () => ui.go({ screen: 'onboarding', step: state.step }),
+            { test: 'onboarding-advanced' },
+          ),
+        ),
+      );
+    }
     const step = state.step;
     const title = STEPS.find((entry) => entry.id === step)?.title ?? step;
     const next = nextStep(step, ORDER);
-    const confirm = () => void confirmCommit(ui, state);
     const save = () => {
       if (step === 'recommendation') acceptChoices(state, new Date(ui.now()).toISOString());
       void saveStep(ui, state.work, step, next);
@@ -195,7 +225,14 @@ export const onboardingScreen: Screen<WizardState> = {
       h(
         'p',
         { class: 'muted' },
-        'About twenty minutes. Every step can be skipped and finished later; nothing outside Command Center changes until you confirm at the end.',
+        'Advanced mode: every question, with the detected and standard answers filled in. About twenty minutes. Every step can be skipped and finished later; nothing outside Command Center changes until you confirm at the end.',
+      ),
+      h(
+        'div',
+        { class: 'actions' },
+        button('Back to quick setup', () => ui.go({ screen: 'onboarding' }), {
+          test: 'onboarding-quick-mode',
+        }),
       ),
       stepNav(state, ui),
       h('h2', null, title),

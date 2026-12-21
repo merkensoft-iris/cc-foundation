@@ -47,10 +47,14 @@ function ranges(ui: Ui, list: Range[], form: Range, test: string, empty: string)
         { class: 'row', test: `${test}-${String(index)}` },
         field('From', range.start, (value) => (range.start = value), { type: 'time' }),
         field('To', range.end, (value) => (range.end = value), { type: 'time' }),
-        button('Remove', () => {
-          list.splice(index, 1);
-          ui.render();
-        }),
+        button(
+          'Remove',
+          () => {
+            list.splice(index, 1);
+            ui.render();
+          },
+          { test: `${test}-${String(index)}-remove` },
+        ),
       ),
     ),
     h(
@@ -355,7 +359,7 @@ export function workspaceStep(state: WizardState, ui: Ui): VNode {
   );
 }
 
-const KINDS: readonly { value: WorkstreamAnswers['kind']; label: string }[] = [
+export const KINDS: readonly { value: WorkstreamAnswers['kind']; label: string }[] = [
   { value: 'company', label: 'Company' },
   { value: 'business_unit', label: 'Business unit' },
   { value: 'client_engagement', label: 'Client engagement' },
@@ -580,7 +584,16 @@ export function workstreamsStep(state: WizardState, ui: Ui): VNode {
   );
 }
 
-const enumOptions = (values: readonly string[]) =>
+export const BUSINESS_TYPES: readonly WorkstreamAnswers['businessType'][] = [
+  'services',
+  'product',
+  'ecommerce',
+  'mixed_services_product',
+  'nonprofit',
+  'n_a',
+];
+
+export const enumOptions = (values: readonly string[]) =>
   values.map((value) => ({ value, label: value.replace(/_/g, ' ') }));
 
 /** S3 `profiles` (rows 19 to 33), one card per workstream. */
@@ -641,14 +654,7 @@ export function profilesStep(state: WizardState, ui: Ui): VNode {
             select(
               'Business type',
               w.businessType,
-              enumOptions([
-                'services',
-                'product',
-                'ecommerce',
-                'mixed_services_product',
-                'nonprofit',
-                'n_a',
-              ]),
+              enumOptions(BUSINESS_TYPES),
               (v) => (w.businessType = v as WorkstreamAnswers['businessType']),
               `business-${w.key}`,
             ),

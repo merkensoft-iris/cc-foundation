@@ -12,7 +12,7 @@
 4. The recommender is a pure, deterministic function of the answers (§6). AI may turn free-text answers into *suggested* structured answers. The user confirms those suggestions, and the AI never picks the framework itself.
 5. v1 ships three templates: `personal-os`, `4dx` and `eos-lite`. The reference scenario uses `eos-lite`; `4dx` and `personal-os` cover one-goal and personal workstreams. `eos`, `okr` and `scaling-up` are specified here as backbones and ship in phase P7.
 6. Onboarding works through the UI and, without prompts, through `cc-axi onboarding apply --file profile.json [--dry-run]` ([07](07-agent-friendly-design.md)). From P3 the user may instead upload one or more documents that answer the questions, and approve what CC infers from them (§3.2; owner decision Q10, 10 Nov 2026).
-7. When the app built from the user's engine starts for the first time, it opens onboarding, and asks the questions needed to configure the system.
+7. When the app built from the user's engine starts for the first time, it opens onboarding in **quick mode** (§3.4): it asks only what cannot be guessed, fills every other answer from the computer or with a standard answer, and shows them all on one screen the user accepts in one step. **Advanced mode** asks all 67 questions with those answers filled in (owner request, onboarding review of 15 and 21 Dec 2026).
 
 ## 2. Scope and non-goals
 
@@ -21,7 +21,7 @@
 
 ## 3. Onboarding flow
 
-Steps run in this order. Each step can be skipped and resumed. Answers persist after every step (`OnboardingProfile.completedSteps`). The target for the reference scenario is 20 minutes or less of user time.
+Steps run in this order in Advanced mode. Quick mode (§3.4), which the first run opens, asks the few questions it needs on one screen and fills the rest of these steps' answers in. Each step can be skipped and resumed. Answers persist after every step (`OnboardingProfile.completedSteps`). The target for the reference scenario is 20 minutes or less of user time in Advanced mode.
 
 | # | Step | Asks | Creates (at commit) |
 |---|---|---|---|
@@ -43,82 +43,83 @@ Rules for the flow:
 4. A workstream can be added later. That runs S2 to S7 for the new workstream only.
 5. A **gap** is a missing connector (S7) or a missing AI adapter (S8). Choosing *find with AI* for a gap is the consent moment for discovery's public research only ([06 §3](06-connector-discovery.md#3-triggers-and-preconditions)); discovery still starts only with the user (C-06-01), and nothing path-specific happens before the user picks a path.
 6. **All 67 questions stay** (owner decision Q10 (c), 10 Nov 2026). §3.1 lists them. The user need not type them: §3.2 describes answering from documents.
+7. **The first run is quick mode** (§3.4). It asks 6 of the 67 questions, and 5 more only when the answers so far need them; every other answer is detected or a standard answer, shown on the same screen. All 67 stay reachable, filled in, in Advanced mode.
 
 ### 3.1 The questions
 
-**Owner decision Q10 (c), 10 Nov 2026:** keep all 67 onboarding questions. This table is the list, and the authority for its numbering. It counts one entry per distinct thing the user answers or chooses; a question asked once per workstream counts once, and conditional questions are included. Rows marked (+) are answers the types hold separately from the question they are asked with. "App only" marks answers that are human-only operations ([04 §4.3](04-platform.md#43-who-counts-as-the-user)), so a `profile.json` cannot carry them.
+**Owner decision Q10 (c), 10 Nov 2026:** keep all 67 onboarding questions. This table is the list, and the authority for its numbering and for each question's home in quick mode (§3.4). It counts one entry per distinct thing the user answers or chooses; a question asked once per workstream counts once, and conditional questions are included. Rows marked (+) are answers the types hold separately from the question they are asked with. "App only" marks answers that are human-only operations ([04 §4.3](04-platform.md#43-who-counts-as-the-user)), so a `profile.json` cannot carry them.
 
-| # | Step | Question | Answer field |
-|---|---|---|---|
-| 1 | S1 | Workspace name | `workspace.displayName` |
-| 2 | S1 | Time zone | `workspace.timeZone` |
-| 3 | S1 | Work week | `workspace.workweek` |
-| 4 | S1 | Working hours | `workspace.workingHours` |
-| 5 | S1 | Protected blocks: times nothing may be booked into | `workspace.protectedBlocks` |
-| 6 | S1 | (+) Is each block hard or soft? | `ProtectedBlock.policy` |
-| 7 | S1 | Weekly time budget for meetings and reviews | `workspace.weeklyManagementMinutes` |
-| 8 | S1 | Quiet hours | `workspace.quietHours` |
-| 9 | S1 | Backup passphrase (skippable; app only) | `workspace.backup.passphraseSet` ([04 §9.1](04-platform.md#91-backups)) |
-| 10 | S1 | Off-machine backup destination (skippable; app only) | `workspace.backup.destination` |
-| 11 | S2 | "List everything you want to run here" | `workstreams[]` |
-| 12 | S2 | Kind | `WorkstreamAnswers.kind` |
-| 13 | S2 | Name | `WorkstreamAnswers.name` |
-| 14 | S2 | Parent | `WorkstreamAnswers.parentKey` |
-| 15 | S2 | Whose outcome is it? | `WorkstreamAnswers.principal` |
-| 16 | S2 | (+) Your relationship to that person | `principal.relationship` |
-| 17 | S2 | (+) Their consent | `principal.consentNote` (M3) |
-| 18 | S2 | Time zone | `WorkstreamAnswers.timeZone`; `principal.timeZone` for another person |
-| 19 | S3 | Headcount | `headcount` |
-| 20 | S3 | Leadership group size | `leadershipGroupSize` |
-| 21 | S3 | Teams under leads? | `hasTeamsUnderLeads` |
-| 22 | S3 | Stage | `stage` |
-| 23 | S3 | Business type | `businessType` |
-| 24 | S3 | Primary goal | `primaryGoal` |
-| 25 | S3 | Goal shape | `goalShape` |
-| 26 | S3 | Deadline | `deadline` |
-| 27 | S3 | Role type (job search only) | `roleType` |
-| 28 | S3 | Target roles (job search only) | `targetRoles` |
-| 29 | S3 | Existing framework | `existingFramework` |
-| 30 | S3 | Keep the existing framework? | `keepExisting` |
-| 31 | S3 | Weight preference | `weightPreference` |
-| 32 | S3 | Confidentiality | `confidentiality` |
-| 33 | S3 | Notes | `notes` |
-| 34 | S4 | Accept the recommendation, or pick one of the two alternatives? | `accepted[]` |
-| 35 | S5 | Q-T01 Day, time and length of each required meeting | `tailoring[].parameters` |
-| 36 | S5 | Q-T02 Merge same-cadence meetings of workstreams you run alone? | `tailoring[].merge` |
-| 37 | S5 | Q-T03 Scorecard lines | `tailoring[].measures` |
-| 38 | S5 | Q-T04 First priorities, WIG or goals for this quarter | `tailoring[].goals` |
-| 39 | S5 | Q-T05 How are decisions made? | `tailoring[].parameters["decision.method"]` |
-| 40 | S5 | (+) Q-T05 Memo for one-way doors? | `tailoring[].parameters["decision.memoForOneWayDoors"]` |
-| 41 | S5 | Q-T06 Who owns which area? | `tailoring[].owners` |
-| 42 | S5 | Q-T07 How strict is review? | `tailoring[].verification` |
-| 43 | S5 | Q-T08 When does an unfinished item escalate? | `tailoring[].escalation` |
-| 44 | S5 | Q-T09 What may AI see for this workstream? | `tailoring[].aiDataPolicy` |
-| 45 | S5 | Q-T10 Which grounding files define the candidate? | `tailoring[].groundingRefs` |
-| 46 | S5 | Q-T11 Who is told when items close? | `tailoring[].informRoles` |
-| 47 | S6 | Adjust the times in the composed weekly grid | `tailoring[].parameters` (re-validated) |
-| 48 | S6 | Keep the daily start and daily shutdown? | `rhythm.dailyStart`, `rhythm.dailyShutdown` |
-| 49 | S6 | Confirm a meeting in a soft block or outside working hours | `rhythm.acceptedOverlaps` |
-| 50 | S6 | Over the time budget: which fix? (only if T1 fires) | `rhythm.timeBudgetFix` |
-| 51 | S6 | A required meeting has no slot: change a time or a block (only if T2 fires) | `tailoring[].parameters` or `workspace.protectedBlocks` |
-| 52 | S7 | Which tools do you use, by category? | `tools[].category`, `tools[].toolName` |
-| 53 | S7 | Where does your team track tasks? (Jira / Linear / none → Google Sheet) (owner decision C2, 10 Nov 2026) | `tools[]` with category `task_tracker` |
-| 54 | S7 | For which workstreams? | `tools[].workstreamKeys` |
-| 55 | S7 | Account label (optional) | `tools[].accountLabel` |
-| 56 | S7 | For each tool: a connector, *manual*, *find with AI* or *later*? | `tools[].choice` |
-| 57 | S7 | Calendars: which calendars? | calendar mapping targets ([02 §9.6](02-rhythm-and-calendar.md#96-calendar-mapping-the-engines-choice-no-provider-code)) |
-| 58 | S7 | Which workstreams sync where? | calendar mapping routes |
-| 59 | S7 | (+) Is each calendar target the primary or a mirror? | calendar mapping `role` (one primary per series) |
-| 60 | S8 | Which AI provider? | `ai.provider` |
-| 61 | S8 | (+) A provider with no adapter: its name, for *find with AI* | `ai.discover.providerName` |
-| 62 | S8 | Model | `ai.model` |
-| 63 | S8 | Per-task routing (optional) | `ai.perTask` |
-| 64 | S8 | Daily budget | `ai.dailyBudgetUsd` |
-| 65 | S9 | Confirm the full preview of every record and every outward action | the commit itself (`apply` without `--dry-run`) |
-| 66 | S9 | Approve the first calendar write batch (app only) | a `calendar_batch` confirmation ([04 §7.3](04-platform.md#73-confirmation-requests)) |
-| 67 | S9 | Sign in to each service (app only) | bindings, signed in after commit ([05 §16](05-connectors.md#16-onboarding-tool-selection-step-s7-and-the-reference-scenario) item 3) |
+| # | Step | Question | Answer field | Quick mode (§3.4) |
+|---|---|---|---|---|
+| 1 | S1 | Workspace name | `workspace.displayName` | default: `Main` |
+| 2 | S1 | Time zone | `workspace.timeZone` | detected: the computer's time zone |
+| 3 | S1 | Work week | `workspace.workweek` | detected: the locale's work week (CLDR week data: the seven days less its weekend); Mon to Fri when the runtime has no week data |
+| 4 | S1 | Working hours | `workspace.workingHours` | default: 09:00-17:30 |
+| 5 | S1 | Protected blocks: times nothing may be booked into | `workspace.protectedBlocks` | default: none |
+| 6 | S1 | (+) Is each block hard or soft? | `ProtectedBlock.policy` | advanced only: asked per block |
+| 7 | S1 | Weekly time budget for meetings and reviews | `workspace.weeklyManagementMinutes` | default: 240 minutes |
+| 8 | S1 | Quiet hours | `workspace.quietHours` | default: 22:00-07:00 |
+| 9 | S1 | Backup passphrase (skippable; app only) | `workspace.backup.passphraseSet` ([04 §9.1](04-platform.md#91-backups)) | default: skipped; the weekly review reminds ([04 §9.1](04-platform.md#91-backups) rule 8) |
+| 10 | S1 | Off-machine backup destination (skippable; app only) | `workspace.backup.destination` | default: skipped, as row 9 |
+| 11 | S2 | "List everything you want to run here" | `workstreams[]` | **quick** |
+| 12 | S2 | Kind | `WorkstreamAnswers.kind` | **quick** (pre-set: company) |
+| 13 | S2 | Name | `WorkstreamAnswers.name` | **quick** |
+| 14 | S2 | Parent | `WorkstreamAnswers.parentKey` | default: none; a client engagement or project gets the first company or business unit listed |
+| 15 | S2 | Whose outcome is it? | `WorkstreamAnswers.principal` | default: the user's own |
+| 16 | S2 | (+) Your relationship to that person | `principal.relationship` | advanced only: another person's outcome |
+| 17 | S2 | (+) Their consent | `principal.consentNote` (M3) | advanced only: another person's outcome |
+| 18 | S2 | Time zone | `WorkstreamAnswers.timeZone`; `principal.timeZone` for another person | default: the workspace's |
+| 19 | S3 | Headcount | `headcount` | **quick** for a company or business unit (pre-set: 1); default 1 otherwise |
+| 20 | S3 | Leadership group size | `leadershipGroupSize` | default: row 19, at most 7 |
+| 21 | S3 | Teams under leads? | `hasTeamsUnderLeads` | default: no |
+| 22 | S3 | Stage | `stage` | default: `early_revenue` for a company, else `n_a` |
+| 23 | S3 | Business type | `businessType` | **quick** for a company or business unit (pre-set: `services`); default `n_a` otherwise |
+| 24 | S3 | Primary goal | `primaryGoal` | default: `land_role` for a job search, else `other` |
+| 25 | S3 | Goal shape | `goalShape` | default: `few_priorities` |
+| 26 | S3 | Deadline | `deadline` | default: none |
+| 27 | S3 | Role type (job search only) | `roleType` | default: none (`pack.job-search`) |
+| 28 | S3 | Target roles (job search only) | `targetRoles` | default: none |
+| 29 | S3 | Existing framework | `existingFramework` | default: `none` |
+| 30 | S3 | Keep the existing framework? | `keepExisting` | advanced only: an existing framework |
+| 31 | S3 | Weight preference | `weightPreference` | default: `light` |
+| 32 | S3 | Confidentiality | `confidentiality` | default: `normal` |
+| 33 | S3 | Notes | `notes` | default: none |
+| 34 | S4 | Accept the recommendation, or pick one of the two alternatives? | `accepted[]` | default: the recommendation, shown on the quick screen |
+| 35 | S5 | Q-T01 Day, time and length of each required meeting | `tailoring[].parameters` | default: the template's parameter defaults (§5) |
+| 36 | S5 | Q-T02 Merge same-cadence meetings of workstreams you run alone? | `tailoring[].merge` | default: yes |
+| 37 | S5 | Q-T03 Scorecard lines | `tailoring[].measures` | default: none yet (a warning at the commit, §3.3 rule 4) |
+| 38 | S5 | Q-T04 First priorities, WIG or goals for this quarter | `tailoring[].goals` | default: none yet (as row 37) |
+| 39 | S5 | Q-T05 How are decisions made? | `tailoring[].parameters["decision.method"]` | default: `single_decider` |
+| 40 | S5 | (+) Q-T05 Memo for one-way doors? | `tailoring[].parameters["decision.memoForOneWayDoors"]` | default: yes |
+| 41 | S5 | Q-T06 Who owns which area? | `tailoring[].owners` | default: the user owns every area |
+| 42 | S5 | Q-T07 How strict is review? | `tailoring[].verification` | default: `require_review`; auto-close on calendar and measure checks |
+| 43 | S5 | Q-T08 When does an unfinished item escalate? | `tailoring[].escalation` | default: E2 at carry count 2; E3 at 4, or 30 days overdue |
+| 44 | S5 | Q-T09 What may AI see for this workstream? | `tailoring[].aiDataPolicy` | default: the recommendation's (`allow`; `redact_people` when M3 fires) |
+| 45 | S5 | Q-T10 Which grounding files define the candidate? | `tailoring[].groundingRefs` | default: none |
+| 46 | S5 | Q-T11 Who is told when items close? | `tailoring[].informRoles` | default: none |
+| 47 | S6 | Adjust the times in the composed weekly grid | `tailoring[].parameters` (re-validated) | default: the composed times (§3.3 rule 3) |
+| 48 | S6 | Keep the daily start and daily shutdown? | `rhythm.dailyStart`, `rhythm.dailyShutdown` | default: keep both |
+| 49 | S6 | Confirm a meeting in a soft block or outside working hours | `rhythm.acceptedOverlaps` | **quick, when needed**: a meeting lands in a soft block or outside working hours |
+| 50 | S6 | Over the time budget: which fix? (only if T1 fires) | `rhythm.timeBudgetFix` | **quick, when needed**: T1 fires |
+| 51 | S6 | A required meeting has no slot: change a time or a block (only if T2 fires) | `tailoring[].parameters` or `workspace.protectedBlocks` | **quick, when needed**: T2 fires |
+| 52 | S7 | Which tools do you use, by category? | `tools[].category`, `tools[].toolName` | default: none |
+| 53 | S7 | Where does your team track tasks? (Jira / Linear / none → Google Sheet) (owner decision C2, 10 Nov 2026) | `tools[]` with category `task_tracker` | default: no tracker recorded |
+| 54 | S7 | For which workstreams? | `tools[].workstreamKeys` | advanced only: asked per tool |
+| 55 | S7 | Account label (optional) | `tools[].accountLabel` | advanced only: asked per tool |
+| 56 | S7 | For each tool: a connector, *manual*, *find with AI* or *later*? | `tools[].choice` | advanced only: asked per tool |
+| 57 | S7 | Calendars: which calendars? | calendar mapping targets ([02 §9.6](02-rhythm-and-calendar.md#96-calendar-mapping-the-engines-choice-no-provider-code)) | default: none; meetings stay in CC (and export as `.ics`) |
+| 58 | S7 | Which workstreams sync where? | calendar mapping routes | advanced only: asked per calendar |
+| 59 | S7 | (+) Is each calendar target the primary or a mirror? | calendar mapping `role` (one primary per series) | advanced only: asked per calendar |
+| 60 | S8 | Which AI provider? | `ai.provider` | default: `none` |
+| 61 | S8 | (+) A provider with no adapter: its name, for *find with AI* | `ai.discover.providerName` | advanced only: *find with AI* |
+| 62 | S8 | Model | `ai.model` | default: the provider's default ([04 §6](04-platform.md#6-ai-layer-providers-and-agent-profiles)) |
+| 63 | S8 | Per-task routing (optional) | `ai.perTask` | default: none |
+| 64 | S8 | Daily budget | `ai.dailyBudgetUsd` | default: none |
+| 65 | S9 | Confirm the full preview of every record and every outward action | the commit itself (`apply` without `--dry-run`) | **quick**: Accept |
+| 66 | S9 | Approve the first calendar write batch (app only) | a `calendar_batch` confirmation ([04 §7.3](04-platform.md#73-confirmation-requests)) | **quick, when needed**: after the commit, once a calendar is connected |
+| 67 | S9 | Sign in to each service (app only) | bindings, signed in after commit ([05 §16](05-connectors.md#16-onboarding-tool-selection-step-s7-and-the-reference-scenario) item 3) | **quick, when needed**: after the commit, per service |
 
-By step: S1 10, S2 8, S3 15, S4 1, S5 12, S6 5, S7 8, S8 5, S9 3.
+By step: S1 10, S2 8, S3 15, S4 1, S5 12, S6 5, S7 8, S8 5, S9 3. By home in quick mode: quick 6 (rows 11, 12, 13, 19, 23 and 65) and quick when needed 5 (rows 49, 50, 51, 66 and 67); detected 2; default 44; advanced only 10.
 
 ### 3.2 Answering from documents, and the sample profile
 
@@ -137,12 +138,25 @@ How the foundation reads the answers at S6 and S9 (09 P1-12). The code is `packa
 
 1. **Where the answers live.** The `onboarding` table holds one row per workspace (§9.1 rule 1; 03 §12): the answers, the S7 calendar mapping when the engine has none ([02 §9.6](02-rhythm-and-calendar.md#96-calendar-mapping-the-engines-choice-no-provider-code) rule 2), and `committedAt`. The local API methods are `onboarding.status`, `onboarding.save` (the answers after each step; it writes no other record, C-01-01), `onboarding.recommend`, `onboarding.preview` (`apply --dry-run`; scope `read`), `onboarding.apply` (scope `onboarding:apply`, C-01-07) and `onboarding.export`. Rows 9 and 10 are the human-only `backups.passphrase` and `backups.destination` ([04 §4.3](04-platform.md#43-who-counts-as-the-user)); the passphrase itself stays in the main process's secret store ([04 §9.1](04-platform.md#91-backups) rule 3).
 2. **Missing answers.** A workstream with no S4 answer takes the recommendation, as accepting it does; with no S5 answers, the template's defaults for its mode and the §8 defaults. S6 answers default to keeping the daily start and shutdown, with no confirmed overlap.
-3. **The composed rhythm (S6).** The meetings start on the Monday after the commit date (README §4). Each instance's required backbone meetings, and the optional ones whose `<key>.enabled` parameter is on, become series: the weekly meeting at `weekly.weekday`, `weekly.time` and `weekly.duration`; the monthly one on the same weekday and time in the first or last week of the month (`monthly.week`), the `eos-lite` monthly review absorbing that week's weekly meeting with 30 minutes ([02 §5.2](02-rhythm-and-calendar.md#52-agendaeos-litemonthly1-90-min-standalone)); the quarterly one in March, June, September and December, in the week `quarterly.weekOfQuarter` counts from the month's end; the yearly one on the second such weekday of December. A quarterly or yearly session starts at the first of these times at which its first session fits in working hours, clear of hard blocks and of the other meetings that day: the weekly meeting's time, the start of each soft block, the start of each working-hours range. A start inside a soft block needs the user's confirmation (row 49). The daily start runs at the start of the first working-hours range and the daily shutdown ten minutes before its end. Merged workstreams (M8, kept by Q-T02) share one series per meeting, timed by the first of them. This reproduces [02 §8.1](02-rhythm-and-calendar.md#81-series-all-times-ist-asiakolkata) from the scenario's answers.
+3. **The composed rhythm (S6).** The meetings start on the Monday after the commit date (README §4). Each instance's required backbone meetings, and the optional ones whose `<key>.enabled` parameter is on, become series: the weekly meeting at `weekly.weekday`, `weekly.time` and `weekly.duration`; the monthly one on the same weekday and time in the first or last week of the month (`monthly.week`), the `eos-lite` monthly review absorbing that week's weekly meeting with 30 minutes ([02 §5.2](02-rhythm-and-calendar.md#52-agendaeos-litemonthly1-90-min-standalone)); the quarterly one in March, June, September and December, in the week `quarterly.weekOfQuarter` counts from the month's end; the yearly one on the second such weekday of December. A quarterly or yearly session starts at the first of these times at which its first session fits in working hours, clear of hard blocks and of the other meetings that day: the weekly meeting's time, the start of each soft block, the start of each working-hours range, the first quarter hour after each of those other meetings ends. (The last candidate places the sessions of quick mode's answers, which have no blocks, at 09:15, after the daily start, with nothing to confirm; the scenario finds 09:45 before it.) A start inside a soft block needs the user's confirmation (row 49). The daily start runs at the start of the first working-hours range and the daily shutdown ten minutes before its end. Merged workstreams (M8, kept by Q-T02) share one series per meeting, timed by the first of them. This reproduces [02 §8.1](02-rhythm-and-calendar.md#81-series-all-times-ist-asiakolkata) from the scenario's answers.
 4. **What blocks the commit.** No workstream; a meeting in a hard block, or in a soft block or outside working hours without the user's confirmation; T1 with no fix picked; T2; and a broken backbone invariant about the meetings (E-1, E-8, PO-1, PO-4, X-3). The invariants about content the user fills in as the rhythm runs (scorecard size and targets, priority count and done-means, the WIG's shape) are warnings at the commit, because §3 S5 creates goals as drafts and lets a scorecard line's target be "per plan" (C-01-03 still runs every validator; their results are shown).
 5. **A scorecard line with no target** stays in the answers and becomes a `Measure` once it has one: `Measure.target` is required ([03 §5.4](03-decisions-and-action-items.md#54-measure-and-measurevalue)). The preview lists it as `W-DEFERRED`.
 6. **T1's fixes** (§6.4) change only what they name: `merge` keeps every M8 group merged, `shorten` sets every meeting to its backbone minimum, `biweekly` makes `personal-os` weekly reviews every other week, `raise_budget` raises the budget to the rounded-up average. The preview shows the result; the commit is no longer blocked once one is picked.
 7. **S7 and S8 before P2 and P3.** Connector bindings, the AI provider configuration and the backup policy have no record type yet, so those answers stay in the onboarding record. The preview lists the outward actions they lead to (sign-ins, the first calendar batch, discovery), each confirmed on its own later (C-01-01).
 8. **People.** Onboarding does not ask the user's name: the user's `Person` is "Self". A role token other than `self` (an owner or a goal's owner, row 41) becomes a `Person` of its own; a bracketed token such as `[Client contact]` an `external` one.
+
+### 3.4 Quick mode and Advanced mode
+
+Owner request, onboarding review of 15 and 21 Dec 2026: "There are too many questions, that at some point i am not reading them. Add some standard answers based on what is generally accepted, make some guesses like check the system time and set timezone and so on. show all these options in advanced mode."
+
+1. **Quick mode is the first run.** The app opens onboarding in quick mode until onboarding is committed (§1 item 7). It is one screen with three parts: what the user runs (the quick questions), everything else filled in, and Accept.
+2. **It asks only what cannot be guessed.** The workstreams: for each, its kind and name (rows 11 to 13), and for a company or business unit its headcount and business type (rows 19 and 23), which choose the template, the mode and the packs (§6). That is 6 questions with row 65.
+3. **Every other answer has a home** (§3.1, last column): *detected* from the computer, a *default* (a standard answer, or one derived from the quick answers, such as row 20 from row 19), or *advanced only* (a question that follows from an answer only Advanced mode gives, such as the consent of row 17 for another person's outcome). Detection reads the runtime the renderer runs in, and nothing else: the time zone from `Intl` (row 2), and the locale from `navigator.language`, else `Intl`, whose CLDR week data gives the work week (row 3). No runtime reports usual working hours, so row 4 is a standard answer.
+4. **One confirm screen.** Each filled-in answer is shown with its value, where it came from (*detected*, *standard*, *from your answers*, or *your answer* once changed), and a **Change** link to the Advanced step that asks it. The computer's clock is shown in the detected zone, so a wrong zone shows. Beside them: the recommendation per workstream (row 34) and the composed meetings with the time budget (§3.3 rule 3, §6.4).
+5. **A check that fires is asked there.** Rows 49 to 51 are asked in quick mode only when their check fires on the filled-in answers: a meeting in a soft block or outside working hours, T1 or T2. Accept stays disabled until each is answered; nothing is confirmed for the user (C-01-01). Rows 66 and 67 stay what they are, confirmations after the commit, and appear only once a calendar or service is chosen in Advanced mode.
+6. **Accept is row 65.** It saves the answers and commits them in one transaction, as Confirm at S9 does: missing S4 to S6 answers take their defaults (§3.3 rule 2), and the commit's own checks still run (§3.3 rule 4). Scorecard lines and first goals are left for the first weekly meeting and quarterly planning, so the commit shows their warnings.
+7. **Advanced mode** is the S1 to S9 wizard of §3, with every answer filled in as quick mode fills it. The user opens it from quick mode, changes any answer, and can return to quick mode, which then shows the changed answers as *your answer*. Answers a user gave are never replaced by detection or defaults: those apply only to a workspace nobody has onboarded yet.
+8. **Unchanged:** `cc-axi onboarding apply --file` still takes a full `OnboardingProfile` (C-01-07), and a profile with unaccepted suggestions still cannot be committed (C-01-08).
 
 ## 4. Types
 
@@ -659,6 +673,7 @@ Switching a workstream to another template is a **migration**. CC computes a map
 9. **AC-01-09** `cc-axi onboarding export --out profile.json` on the seeded scenario produces a file that contains no canary person name, client name or secret. `onboarding apply --file profile.json --dry-run` on a fresh profile previews the same framework instances and series as the scenario.
 10. **AC-01-10** `cc-axi onboarding apply --file fixtures/onboarding/sample-profile.json --dry-run` on a fresh profile exits 0, writes nothing, and previews the templates, modes, packs and fired rules of §7.2 and the series of §7.3 (owner decision Q10, 10 Nov 2026).
 11. **AC-01-11** Given `fixtures/onboarding/sample-profile.md` and a recorded extractor transcript, document onboarding produces answers that all carry `suggested: true`, cannot be committed until each is accepted (C-01-08), and, once accepted, equal `sample-profile.json` on every answer that is not marked [sample] in the essay (owner decision Q10, 10 Nov 2026).
+12. **AC-01-12** On a fresh profile, onboarding opens in quick mode and asks only rows 11, 12, 13, 19, 23 and 65 (rows 19 and 23 only while the kind is a company or business unit). With Alderwick and Quillmarsh added as companies of 1 with the scenario's business types, it shows the detected time zone and work week and the standard answers of §3.4, the recommendation `eos-lite` solo for both, and the composed meetings; one Accept commits them with no other question, the quarterly and annual sessions at 09:15. With a budget T1 exceeds, row 50 is asked on the same screen and Accept stays disabled until a fix is picked (owner request, 15 and 21 Dec 2026).
 
 ## 12. Open questions
 

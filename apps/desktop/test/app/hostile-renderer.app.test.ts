@@ -239,8 +239,8 @@ describe('ADR 0003 decision 9 a hostile renderer', { timeout: 120_000 }, () => {
 
   it('reaches nothing from the app window, WebRTC included, and window.cc refuses methods not marked ui', async () => {
     running = await launchApp(profile.path);
-    // A fresh profile opens the onboarding wizard: the page and its bridge are up.
-    await running.byTest('workspace-zone').waitFor();
+    // A fresh profile opens onboarding in quick mode (01 §3.4): the page and its bridge are up.
+    await running.byTest('onboarding-quick').waitFor();
 
     const report = await running.page.evaluate(hostile, {
       tcp: probe.tcpPort,

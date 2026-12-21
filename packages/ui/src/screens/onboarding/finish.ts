@@ -2,11 +2,11 @@
  * S6 to S9 of the onboarding wizard (01 §3, §3.1 rows 47 to 67): the composed rhythm with its
  * checks, the tools and calendars, the AI provider, and the full preview with the commit.
  */
-import type { ToolAnswer, ToolCategory } from '@cc/schemas';
+import type { RhythmAnswers, ToolAnswer, ToolCategory } from '@cc/schemas';
 
 import type { Ui } from '../../app/screen.js';
 import { button, checkbox, chip, field, section, select, table } from '../../ui/parts.js';
-import { h, type VNode } from '../../ui/vnode.js';
+import { h, type Child, type VNode } from '../../ui/vnode.js';
 import { parameterControl } from './frameworks.js';
 import {
   ask,
@@ -18,7 +18,11 @@ import {
   type WizardState,
 } from './model.js';
 
-function notices(list: readonly Notice[], kind: 'error' | 'warn', test: string): VNode | null {
+export function notices(
+  list: readonly Notice[],
+  kind: 'error' | 'warn',
+  test: string,
+): VNode | null {
   if (list.length === 0) return null;
   return h(
     'ul',
@@ -38,7 +42,7 @@ function notices(list: readonly Notice[], kind: 'error' | 'warn', test: string):
   );
 }
 
-function seriesTable(preview: Preview): VNode {
+export function seriesTable(preview: Preview): VNode {
   return table(
     ['Meeting', 'Repeats', 'First', 'Minutes', 'Workstreams'],
     preview.series.map((s) =>
@@ -61,19 +65,102 @@ function seriesTable(preview: Preview): VNode {
   );
 }
 
-/** S6 `rhythm` (rows 47 to 51). */
-export function rhythmStep(state: WizardState, ui: Ui): VNode {
-  const work = state.work;
-  const rhythm = (work.profile.rhythm ??= {
+/** The S6 answers, with their defaults on first use (01 §3.3 rule 2). */
+export function rhythmOf(work: WizardState['work']): RhythmAnswers {
+  return (work.profile.rhythm ??= {
     dailyStart: true,
     dailyShutdown: true,
     acceptedOverlaps: [],
   });
+}
+
+/** Row 49: the placements to confirm, and those confirmed. */
+export function placementAnswer(state: WizardState, ui: Ui): Child[] {
+  const rhythm = rhythmOf(state.work);
+  const placements = state.preview?.blockers.filter((b) => b.overlap !== undefined) ?? [];
+  return [
+    placements.length === 0 && rhythm.acceptedOverlaps.length === 0
+      ? h('p', { class: 'muted' }, 'Nothing needs your confirmation.')
+      : null,
+    placements.map((blocker, index) =>
+      h(
+        'div',
+        { class: 'row', test: `placement-${String(index)}` },
+        h('span', null, blocker.text),
+        button(
+          'Confirm',
+          () => {
+            const overlap = blocker.overlap;
+            if (overlap === undefined) return;
+            rhythm.acceptedOverlaps = [...rhythm.acceptedOverlaps, overlap];
+            void ui.reload();
+          },
+          { test: `confirm-placement-${String(index)}` },
+        ),
+      ),
+    ),
+    rhythm.acceptedOverlaps.map((overlap, index) =>
+      h(
+        'div',
+        { class: 'row' },
+        chip('confirmed', 'good'),
+        ` ${overlap.meetingKey} of ${overlap.workstreamKey}${overlap.blockId === undefined ? ' outside working hours' : ` in ${overlap.blockId}`} `,
+        button('Withdraw', () => {
+          rhythm.acceptedOverlaps = rhythm.acceptedOverlaps.filter((_, i) => i !== index);
+          void ui.reload();
+        }),
+      ),
+    ),
+  ];
+}
+
+/** Row 50: T1's fix, once T1 fired (01 §6.4). */
+export function budgetAnswer(state: WizardState, ui: Ui): Child[] {
+  const rhythm = rhythmOf(state.work);
+  const budget = state.preview?.blockers.find((b) => b.code === 'W-TIME-BUDGET');
+  if (budget === undefined && rhythm.timeBudgetFix === undefined) {
+    return [h('p', { class: 'muted' }, 'The rhythm fits your budget.')];
+  }
+  return [
+    budget === undefined ? null : h('p', { class: 'flash error' }, budget.text),
+    select(
+      'Pick one',
+      rhythm.timeBudgetFix ?? '',
+      [
+        { value: '', label: 'Choose…' },
+        { value: 'merge', label: 'Merge more meetings' },
+        { value: 'shorten', label: 'Shorten meetings to their minimums' },
+        { value: 'biweekly', label: 'Move personal-os weekly reviews to every other week' },
+        { value: 'raise_budget', label: 'Raise the budget' },
+      ],
+      (value) => {
+        if (value === '') delete rhythm.timeBudgetFix;
+        else rhythm.timeBudgetFix = value as NonNullable<typeof rhythm.timeBudgetFix>;
+        void ui.reload();
+      },
+      'time-budget-fix',
+    ),
+  ];
+}
+
+/** Row 51: T2 fired; the fix is a time (S5) or a block (S1) (01 §6.4). */
+export function noSlotAnswer(state: WizardState, ui: Ui): Child[] {
+  const noSlot = state.preview?.blockers.find((b) => b.code === 'W-NO-SLOT');
+  if (noSlot === undefined)
+    return [h('p', { class: 'muted' }, 'Every required meeting has a slot.')];
+  return [
+    h('p', { class: 'flash error' }, noSlot.text),
+    button('Change a time (S5)', () => ui.go({ screen: 'onboarding', step: 'tailoring' })),
+    button('Change a block (S1)', () => ui.go({ screen: 'onboarding', step: 'workspace' })),
+  ];
+}
+
+/** S6 `rhythm` (rows 47 to 51). */
+export function rhythmStep(state: WizardState, ui: Ui): VNode {
+  const work = state.work;
+  const rhythm = rhythmOf(work);
   const preview = state.preview;
   const result = state.recommend;
-  const budget = preview?.blockers.find((b) => b.code === 'W-TIME-BUDGET');
-  const noSlot = preview?.blockers.find((b) => b.code === 'W-NO-SLOT');
-  const placements = preview?.blockers.filter((b) => b.overlap !== undefined) ?? [];
   return h(
     'div',
     { test: 'step-rhythm' },
@@ -132,76 +219,9 @@ export function rhythmStep(state: WizardState, ui: Ui): VNode {
         'daily-shutdown',
       ),
     ),
-    ask(
-      49,
-      placements.length === 0 && rhythm.acceptedOverlaps.length === 0
-        ? h('p', { class: 'muted' }, 'Nothing needs your confirmation.')
-        : null,
-      placements.map((blocker, index) =>
-        h(
-          'div',
-          { class: 'row', test: `placement-${String(index)}` },
-          h('span', null, blocker.text),
-          button(
-            'Confirm',
-            () => {
-              const overlap = blocker.overlap;
-              if (overlap === undefined) return;
-              rhythm.acceptedOverlaps = [...rhythm.acceptedOverlaps, overlap];
-              void ui.reload();
-            },
-            { test: `confirm-placement-${String(index)}` },
-          ),
-        ),
-      ),
-      rhythm.acceptedOverlaps.map((overlap, index) =>
-        h(
-          'div',
-          { class: 'row' },
-          chip('confirmed', 'good'),
-          ` ${overlap.meetingKey} of ${overlap.workstreamKey}${overlap.blockId === undefined ? ' outside working hours' : ` in ${overlap.blockId}`} `,
-          button('Withdraw', () => {
-            rhythm.acceptedOverlaps = rhythm.acceptedOverlaps.filter((_, i) => i !== index);
-            void ui.reload();
-          }),
-        ),
-      ),
-    ),
-    ask(
-      50,
-      budget === undefined && rhythm.timeBudgetFix === undefined
-        ? h('p', { class: 'muted' }, 'The rhythm fits your budget.')
-        : [
-            budget === undefined ? null : h('p', { class: 'flash error' }, budget.text),
-            select(
-              'Pick one',
-              rhythm.timeBudgetFix ?? '',
-              [
-                { value: '', label: 'Choose…' },
-                { value: 'merge', label: 'Merge more meetings' },
-                { value: 'shorten', label: 'Shorten meetings to their minimums' },
-                { value: 'biweekly', label: 'Move personal-os weekly reviews to every other week' },
-                { value: 'raise_budget', label: 'Raise the budget' },
-              ],
-              (value) => {
-                if (value === '') delete rhythm.timeBudgetFix;
-                else rhythm.timeBudgetFix = value as NonNullable<typeof rhythm.timeBudgetFix>;
-                void ui.reload();
-              },
-              'time-budget-fix',
-            ),
-          ],
-    ),
-    ask(
-      51,
-      noSlot === undefined
-        ? h('p', { class: 'muted' }, 'Every required meeting has a slot.')
-        : [
-            h('p', { class: 'flash error' }, noSlot.text),
-            button('Change a time (S5)', () => ui.go({ screen: 'onboarding', step: 'tailoring' })),
-            button('Change a block (S1)', () => ui.go({ screen: 'onboarding', step: 'workspace' })),
-          ],
-    ),
+    ask(49, ...placementAnswer(state, ui)),
+    ask(50, ...budgetAnswer(state, ui)),
+    ask(51, ...noSlotAnswer(state, ui)),
   );
 }
 

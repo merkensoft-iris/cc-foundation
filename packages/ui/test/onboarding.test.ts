@@ -1,7 +1,8 @@
 /**
- * The onboarding wizard (09 P1-12; 01 §3): S1 to S9 with all 67 questions of 01 §3.1, the
- * first start (01 §1 item 7, AC-08-11), manual entry through to the commit, the S1 backup
- * answers, and the time-budget fix of S6 (AC-01-04). The renderer runs headless against a real
+ * The onboarding wizard (09 P1-12; 01 §3): quick mode, which the first start opens (01 §3.4,
+ * AC-01-12), Advanced mode's S1 to S9 with all 67 questions of 01 §3.1, the first start (01 §1
+ * item 7, AC-08-11), manual entry through to the commit, the S1 backup answers, and the
+ * time-budget fix of S6 (AC-01-04). The renderer runs headless against a real
  * core in its own profile directory, as the user (04 §4.3 rule 1); the one call main answers
  * itself, the backup passphrase, is played by the test as main plays it (src/main/ipc.ts).
  */
@@ -12,8 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { startCore, type CoreService } from '@cc/core';
 import { OnboardingProfile, type OnboardingStep } from '@cc/schemas';
 import { createProfileDir, FakeTimerClock, type ProfileDir } from '@cc/test-kit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { workweekOf } from '../src/screens/onboarding/model.js';
 import { QUESTIONS, STEPS } from '../src/screens/onboarding/questions.js';
 import { allByTest, byTest, queryByTest, textOf, type VNode } from '../src/ui/vnode.js';
 import { click, startApp, type, type Answer, type Harness } from './harness.js';
@@ -38,7 +40,12 @@ interface Live {
 }
 
 const opened: { core: CoreService; profile: ProfileDir }[] = [];
+// The locale quick mode reads the work week from (01 §3.4): fixed, so the tests are the same on every machine.
+beforeEach(() => {
+  vi.stubGlobal('navigator', { language: 'en-US' });
+});
 afterEach(async () => {
+  vi.unstubAllGlobals();
   for (const { core, profile } of opened.splice(0)) {
     await core.stop();
     profile.cleanup();
@@ -117,7 +124,7 @@ describe('the first start (01 §1 item 7)', { timeout: SLOW_MS }, () => {
     await app.app.start();
     await settle(app);
     expect(app.app.route).toEqual({ screen: 'onboarding' });
-    expect(queryByTest(app.tree(), 'step-workspace')).toBeDefined();
+    expect(queryByTest(app.tree(), 'onboarding-quick')).toBeDefined();
 
     await core.callAsUser('onboarding.apply', { profile: fixture('sample-profile.json') });
     await app.app.start();
@@ -167,8 +174,11 @@ describe('S1 to S9 (01 §3)', { timeout: SLOW_MS }, () => {
     const { app, core } = await live();
     await app.app.start();
     await settle(app);
+    await press(app, 'onboarding-advanced');
+    expect(app.app.route).toEqual({ screen: 'onboarding', step: 'workspace' });
 
-    // S1
+    // S1: the standard quiet hours are filled in; the scenario has its own
+    await press(app, 'quiet-0-remove');
     let tree = app.tree();
     type(byTest(tree, 'workspace-zone'), 'Asia/Kolkata');
     type(byTest(tree, 'hours-new-start'), '18:00');
@@ -306,6 +316,7 @@ describe('S1 to S9 (01 §3)', { timeout: SLOW_MS }, () => {
     const { app, core } = await live();
     await app.app.start();
     await settle(app);
+    await press(app, 'onboarding-advanced');
     await press(app, 'onboarding-skip');
     expect(app.app.route).toEqual({ screen: 'onboarding', step: 'workstreams' });
     expect(await core.callAsUser('onboarding.status', {})).toMatchObject({ state: 'not_started' });
@@ -317,6 +328,7 @@ describe('S1 backups (01 §3.1 rows 9 and 10, 04 §9.1)', { timeout: SLOW_MS }, 
     const { app, core, secrets } = await live();
     await app.app.start();
     await settle(app);
+    await press(app, 'onboarding-advanced');
     // The screen has no passphrase or folder field: main's windows ask for them.
     expect(queryByTest(app.tree(), 'backup-passphrase')).toBeUndefined();
     expect(queryByTest(app.tree(), 'backup-path')).toBeUndefined();
@@ -372,5 +384,151 @@ describe('S6 and the time budget (01 §6.4)', { timeout: SLOW_MS }, () => {
     await open(app, 'commit');
     expect(queryByTest(app.tree(), 'commit-blockers')).toBeUndefined();
     expect(byTest(app.tree(), 'onboarding-confirm').props.disabled).toBe(false);
+  });
+});
+
+describe('quick mode (01 §3.4)', { timeout: SLOW_MS }, () => {
+  /** The rows the quick screen asks, by their `q-<row>` tags. */
+  function askedRows(tree: VNode): number[] {
+    return QUESTIONS.map((q) => q.row).filter(
+      (row) => allByTest(tree, `q-${String(row)}`).length > 0,
+    );
+  }
+
+  it('every question has a home: quick asks 6, and only when needed 5 more', () => {
+    const rows = (home: string, needed: boolean) =>
+      QUESTIONS.filter((q) => q.home === home && (q.when === 'needed') === needed).map(
+        (q) => q.row,
+      );
+    expect(rows('quick', false)).toEqual([11, 12, 13, 19, 23, 65]);
+    expect(rows('quick', true)).toEqual([49, 50, 51, 66, 67]);
+    expect(rows('detected', false)).toEqual([2, 3]);
+    expect(rows('advanced', false)).toEqual([6, 16, 17, 30, 54, 55, 56, 58, 59, 61]);
+    expect(rows('default', false)).toHaveLength(44);
+  });
+
+  it('the work week comes from the locale (CLDR week data), and the standard week otherwise', () => {
+    expect(workweekOf('en-US')).toEqual(['MO', 'TU', 'WE', 'TH', 'FR']);
+    expect(workweekOf('de-DE')).toEqual(['MO', 'TU', 'WE', 'TH', 'FR']);
+    expect(workweekOf('he-IL')).toEqual(['MO', 'TU', 'WE', 'TH', 'SU']);
+    expect(workweekOf('not a locale')).toEqual(['MO', 'TU', 'WE', 'TH', 'FR']);
+  });
+
+  it('AC-01-12 the first start asks only what cannot be guessed, fills in the rest, and commits on one Accept', async () => {
+    const { app, core } = await live();
+    await app.app.start();
+    await settle(app);
+    expect(app.app.route).toEqual({ screen: 'onboarding' });
+
+    // Only the quick questions: a company also gives its size and business type.
+    expect(askedRows(app.tree())).toEqual([11, 12, 13, 19, 23, 65]);
+    choose(byTest(app.tree(), 'stream-kind'), 'personal');
+    await settle(app);
+    expect(askedRows(app.tree())).toEqual([11, 12, 13, 65]);
+    choose(byTest(app.tree(), 'stream-kind'), 'company');
+    await settle(app);
+    expect(byTest(app.tree(), 'quick-accept').props.disabled).toBe(true);
+
+    for (const [name, business] of [
+      ['Alderwick', 'mixed_services_product'],
+      ['Quillmarsh', 'product'],
+    ] as const) {
+      const tree = app.tree();
+      type(byTest(tree, 'stream-name'), name);
+      choose(byTest(tree, 'stream-business'), business);
+      await press(app, 'quick-add');
+    }
+
+    // The detected and standard answers, each with where it came from.
+    const tree = app.tree();
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(textOf(byTest(tree, 'filled-zone'))).toContain(zone);
+    expect(textOf(byTest(tree, 'filled-zone'))).toContain('detected');
+    expect(textOf(byTest(tree, 'filled-workweek'))).toMatch(/Mon Tue Wed Thu Fri.*detected/);
+    expect(textOf(byTest(tree, 'filled-hours'))).toMatch(/09:00–17:30.*standard/);
+    expect(textOf(byTest(tree, 'filled-quiet'))).toMatch(/22:00–07:00.*standard/);
+    expect(textOf(byTest(tree, 'filled-frameworks'))).toMatch(
+      /alderwick: eos-lite, solo.*quillmarsh: eos-lite, solo/,
+    );
+    expect(textOf(byTest(tree, 'quick-meetings'))).toContain('Weekly CEO review');
+    expect(askedRows(tree)).toEqual([11, 12, 13, 19, 23, 65]);
+    expect(core.store.read((tx) => tx.list('workspace'))).toHaveLength(0);
+
+    await press(app, 'quick-accept');
+    expect(app.app.route).toEqual({ screen: 'home' });
+    const records = core.store.read((tx) => ({
+      series: tx
+        .list('meeting_series')
+        .map((s) => [s.name, s.rrule, s.durationMinutes] as const)
+        .sort((a, b) => a[0].localeCompare(b[0])),
+      packs: tx
+        .list('framework_instances')
+        .map((i) => [tx.get('workstreams', i.workstreamId)?.slug, i.mode, i.packIds] as const)
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      workspace: tx.get('onboarding', 'onb_main')?.profile.workspace,
+    }));
+    // 01 §7.2 without M7 (quick mode names no social tool), and 01 §7.3 with no protected blocks.
+    expect(records.packs).toEqual([
+      ['alderwick', 'solo', ['pack.client-services', 'pack.product']],
+      ['quillmarsh', 'solo', ['pack.product']],
+    ]);
+    expect(records.series).toEqual([
+      ['Annual review', 'FREQ=YEARLY;BYMONTH=12;BYDAY=2FR;BYHOUR=9;BYMINUTE=15', 240],
+      ['Daily shutdown', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=17;BYMINUTE=20', 10],
+      ['Daily start', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0', 10],
+      ['Monthly review', 'FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=15;BYMINUTE=0', 90],
+      ['Quarterly planning', 'FREQ=YEARLY;BYMONTH=3,6,9,12;BYDAY=-2FR;BYHOUR=9;BYMINUTE=15', 240],
+      ['Weekly CEO review', 'FREQ=WEEKLY;BYDAY=FR;BYHOUR=15;BYMINUTE=0', 60],
+    ]);
+    expect(records.workspace).toMatchObject({
+      displayName: 'Main',
+      timeZone: zone,
+      workweek: ['MO', 'TU', 'WE', 'TH', 'FR'],
+      workingHours: [{ start: '09:00', end: '17:30' }],
+      protectedBlocks: [],
+      weeklyManagementMinutes: 240,
+      quietHours: [{ start: '22:00', end: '07:00' }],
+    });
+  });
+
+  it('AC-01-12 a check that fires on the filled-in answers is asked in quick mode before Accept (row 50)', async () => {
+    const scenario = fixture('scenario.json');
+    const tight = {
+      ...scenario,
+      workspace: { ...scenario.workspace, weeklyManagementMinutes: 160 },
+    };
+    const { app } = await live((core) =>
+      core.callAsUser('onboarding.save', { profile: tight }).then(() => undefined),
+    );
+    await app.app.start();
+    await settle(app);
+    expect(app.app.route).toEqual({ screen: 'onboarding' });
+    expect(askedRows(app.tree())).toContain(50);
+    expect(byTest(app.tree(), 'quick-accept').props.disabled).toBe(true);
+
+    choose(byTest(app.tree(), 'time-budget-fix'), 'raise_budget');
+    await settle(app);
+    // The scenario's soft-block placements (row 49) still need the user, one by one.
+    while (queryByTest(app.tree(), 'confirm-placement-0') !== undefined) {
+      await press(app, 'confirm-placement-0');
+    }
+    expect(byTest(app.tree(), 'quick-accept').props.disabled).toBe(false);
+  });
+
+  it('Advanced mode shows all 67 questions with the detected and standard answers filled in', async () => {
+    const { app } = await live();
+    await app.app.start();
+    await settle(app);
+    await press(app, 'onboarding-advanced');
+    const tree = app.tree();
+    expect(byTest(tree, 'workspace-zone').props.value).toBe(
+      new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    expect(byTest(tree, 'workweek-FR').props.checked).toBe(true);
+    expect(byTest(tree, 'workweek-SA').props.checked).toBe(false);
+    expect(byTest(tree, 'workspace-budget').props.value).toBe('240');
+    expect(queryByTest(tree, 'quiet-0')).toBeDefined();
+    await press(app, 'onboarding-quick-mode');
+    expect(app.app.route).toEqual({ screen: 'onboarding' });
   });
 });

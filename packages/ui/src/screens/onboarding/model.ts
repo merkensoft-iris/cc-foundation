@@ -63,6 +63,9 @@ export interface Forms {
     consentNote: string;
     principalTimeZone: string;
     timeZone: string;
+    /** Quick mode's rows 19 and 23, for a company or business unit. */
+    headcount: string;
+    businessType: WorkstreamAnswers['businessType'];
   };
   measure: Record<
     string,
@@ -105,6 +108,8 @@ export interface Forms {
 export interface Work {
   /** Set once the saved answers were read into it. */
   loaded: boolean;
+  /** What the computer told us when the wizard opened (01 §3.4). */
+  host: Host;
   profile: OnboardingProfile;
   calendarMapping: CalendarMapping;
   forms: Forms;
@@ -113,6 +118,9 @@ export interface Work {
 }
 
 export interface WizardState {
+  /** Quick mode (01 §3.4), or Advanced mode at `step`. */
+  readonly mode: 'quick' | 'advanced';
+  /** The step Advanced mode shows; in quick mode, the step it would resume at. */
   readonly step: OnboardingStep;
   readonly status: StatusResult;
   readonly work: Work;
@@ -122,7 +130,21 @@ export interface WizardState {
   readonly problem?: string;
 }
 
-/** The host's zone, as a starting answer for S1 (Q2). */
+/**
+ * What the computer tells us before anything is asked (01 §3.4): its time zone and its locale.
+ * The renderer reads both from the runtime: the zone from `Intl`, the locale from
+ * `navigator.language` (the app's locale in Electron), else from `Intl`.
+ */
+export interface Host {
+  readonly timeZone: string;
+  readonly locale: string;
+}
+
+export function detectHost(): Host {
+  return { timeZone: hostTimeZone(), locale: hostLocale() };
+}
+
+/** The host's zone, as a starting answer for S1 (row 2). */
 export function hostTimeZone(): string {
   try {
     return new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -131,19 +153,73 @@ export function hostTimeZone(): string {
   }
 }
 
-/** A profile with the S1 defaults and nothing else, for a workspace nobody onboarded yet. */
-export function emptyProfile(timeZone: string): OnboardingProfile {
+export function hostLocale(): string {
+  const language = (globalThis as { navigator?: { language?: string } }).navigator?.language;
+  try {
+    return language || new Intl.DateTimeFormat().resolvedOptions().locale || 'en-US';
+  } catch {
+    return 'en-US';
+  }
+}
+
+/** CLDR week data, as `Intl.Locale` gives it: days 1 (Monday) to 7 (Sunday). */
+interface WeekInfo {
+  readonly weekend: readonly number[];
+}
+
+/**
+ * The standard answers of 01 §3.4 that nothing on the computer tells us. Quick mode keeps them;
+ * Advanced mode shows them filled in.
+ */
+export const STANDARD = {
+  displayName: 'Main',
+  workweek: ['MO', 'TU', 'WE', 'TH', 'FR'] as readonly Weekday[],
+  workingHours: [{ start: '09:00', end: '17:30' }] as const,
+  weeklyManagementMinutes: 240,
+  quietHours: [{ start: '22:00', end: '07:00' }] as const,
+  /** More people than this stop a weekly meeting being a working meeting (row 20). */
+  maxLeadershipGroup: 7,
+} as const;
+
+/**
+ * The locale's work week (row 3): the seven days less the locale's weekend in the CLDR week
+ * data (en-US and de-DE: Mon to Fri; ar-SA and he-IL: Sun to Thu). The standard week when the
+ * runtime has no week data for it.
+ */
+export function workweekOf(locale: string): Weekday[] {
+  try {
+    const tagged = new Intl.Locale(locale) as Intl.Locale & {
+      getWeekInfo?: () => WeekInfo;
+      weekInfo?: WeekInfo;
+    };
+    const info = typeof tagged.getWeekInfo === 'function' ? tagged.getWeekInfo() : tagged.weekInfo;
+    if (info !== undefined && info.weekend.length > 0 && info.weekend.length < 7) {
+      return WEEKDAYS.filter((_, index) => !info.weekend.includes(index + 1));
+    }
+  } catch {
+    // An unknown tag: the standard week.
+  }
+  return [...STANDARD.workweek];
+}
+
+/** Row 20 from row 19: everyone, up to `STANDARD.maxLeadershipGroup`. */
+export function leadershipGroupOf(headcount: number): number {
+  return Math.max(1, Math.min(headcount, STANDARD.maxLeadershipGroup));
+}
+
+/** A profile with the detected and standard S1 answers and nothing else, for a workspace nobody onboarded yet. */
+export function emptyProfile(host: Host): OnboardingProfile {
   return {
     version: 1,
     completedSteps: [],
     workspace: {
-      displayName: 'Main',
-      timeZone,
-      workweek: ['MO', 'TU', 'WE', 'TH', 'FR'],
-      workingHours: [{ start: '09:00', end: '17:30' }],
+      displayName: STANDARD.displayName,
+      timeZone: host.timeZone,
+      workweek: workweekOf(host.locale),
+      workingHours: STANDARD.workingHours.map((range) => ({ ...range })),
       protectedBlocks: [],
-      weeklyManagementMinutes: 240,
-      quietHours: [],
+      weeklyManagementMinutes: STANDARD.weeklyManagementMinutes,
+      quietHours: STANDARD.quietHours.map((range) => ({ ...range })),
     },
     workstreams: [],
     tools: [],
@@ -174,6 +250,8 @@ export function emptyForms(): Forms {
       consentNote: '',
       principalTimeZone: '',
       timeZone: '',
+      headcount: '1',
+      businessType: 'services',
     },
     measure: {},
     goal: {},

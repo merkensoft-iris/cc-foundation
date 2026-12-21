@@ -103,6 +103,11 @@ async function started() {
  */
 function seedCcCalendarEvent(test: TestCore) {
   const nowIso = test.core.clock.now().toISOString();
+  // A week ahead of the clock: the standing approval a batch grants expires a day after the
+  // batch's last instance ends, so a fixed date would expire it once that date passed.
+  const start = new Date(test.core.clock.now().getTime() + 7 * 86_400_000);
+  const startIso = start.toISOString();
+  const endIso = new Date(start.getTime() + 60 * 60_000).toISOString();
   const workspaceId = test.core.store.read((tx) => tx.list('workspace', { limit: 1 })[0]!.id);
   const fixture = JSON.parse(
     fs.readFileSync(
@@ -127,9 +132,9 @@ function seedCcCalendarEvent(test: TestCore) {
     id: 'mtg_m0042' as never,
     ref: 'M-0042',
     seriesId: series.id,
-    occurrenceStart: '2026-12-18T09:30:00Z',
-    scheduledStart: '2026-12-18T09:30:00Z',
-    scheduledEnd: '2026-12-18T10:30:00Z',
+    occurrenceStart: startIso,
+    scheduledStart: startIso,
+    scheduledEnd: endIso,
     state: 'scheduled',
     agenda: [],
     outputs: {
